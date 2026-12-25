@@ -89,12 +89,19 @@ model Product {
   installment Boolean   @default(false)
   // Telegram kanaldagi e'lon xabarlari (bot joylagan bo'lsa): sotilganda/o'chirilganda yangilanadi
   telegramMessageIds Int[] @default([])
+  // Agar bu telefon "telefon savdo botlari" oilasidagi 7 ta mustaqil do'kon-botdan
+  // (mbromobile=1, million-mobile=2, quvaapplebot=3, quvasamsungbot=4,
+  // Telefonchiquvabot=5, Quvabrendbot=6, samsungchi=7) kelgan bo'lsa, o'sha do'konning
+  // raqami shu yerda turadi (null = bu yerda, @Onlinephonerobot'da, to'g'ridan-to'g'ri qo'shilgan).
+  // Hozircha faqat tuzilma — bu botlar bilan jonli ulanish keyingi bosqichda qo'shiladi.
+  externalShopId Int?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   @@index([brand])
   @@index([sellerId, active])
   @@index([active, createdAt])
+  @@index([externalShopId])
 }
 
 // Sotuvlar tarixi (statistika uchun). Telefon o'chirilsa ham qoladi, shuning uchun Product'ga bog'lanmagan;
