@@ -93,15 +93,54 @@ model Product {
   // (mbromobile=1, million-mobile=2, quvaapplebot=3, quvasamsungbot=4,
   // Telefonchiquvabot=5, Quvabrendbot=6, samsungchi=7) kelgan bo'lsa, o'sha do'konning
   // raqami shu yerda turadi (null = bu yerda, @Onlinephonerobot'da, to'g'ridan-to'g'ri qo'shilgan).
-  // Hozircha faqat tuzilma — bu botlar bilan jonli ulanish keyingi bosqichda qo'shiladi.
-  externalShopId Int?
+  externalShopId   Int?
+  // O'sha do'konning o'z bazasidagi telefon ID'si — "Sotildi" xabari kelganda shu
+  // (externalShopId, externalPhoneId) juftligi orqali aynan shu Product topiladi.
+  externalPhoneId  Int?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
   @@index([brand])
   @@index([sellerId, active])
   @@index([active, createdAt])
-  @@index([externalShopId])
+  @@index([externalShopId, externalPhoneId])
+}
+
+// 7 ta mustaqil do'kon-botdan (telefon savdo botlari oilasi) API orqali kelgan, hali
+// @Onlinephonerobot admini tasdiqlamagan e'lon. Tasdiqlansa — Product yaratiladi va bu
+// yozuv "approved" bo'lib qoladi (tarix uchun); rad etilsa "rejected"; telefon tasdiqlanishdan
+// oldin sotilib ketsa "cancelled". `notifiedMessages` — barcha adminlarga yuborilgan
+// xabarlarning chat/message ID'lari: biri tasdiqlasa, qolganlarnikini ham yangilash uchun.
+model ExternalListing {
+  id              String   @id @default(cuid())
+  shopId          Int
+  shopName        String
+  externalPhoneId Int
+  name            String
+  brand           String
+  description     String   @default("")
+  price           Int // do'konning o'z narxi, ustamasiz
+  markupMode      String // "auto" | "manual"
+  markupAmount    Int      @default(0)
+  storage         String?
+  ram             String?
+  color           String?
+  condition       String? // "NEW" | "USED"
+  screen          String?
+  camera          String?
+  battery         String?
+  processor       String?
+  installment     Boolean  @default(false)
+  imageIds        String[] @default([])
+  status          String   @default("pending") // pending | approved | rejected | cancelled
+  productId       String?
+  reviewedBy      BigInt?
+  reviewedAt      DateTime?
+  notifiedMessages Json    @default("[]")
+  createdAt       DateTime @default(now())
+
+  @@index([status])
+  @@index([shopId, externalPhoneId])
 }
 
 // Sotuvlar tarixi (statistika uchun). Telefon o'chirilsa ham qoladi, shuning uchun Product'ga bog'lanmagan;

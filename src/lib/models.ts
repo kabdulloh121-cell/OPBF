@@ -1,5 +1,5 @@
 // Telefon nomlari qo'lda yoziladi: "iPhone 13", "Iphone13" va "Apple iPhone 13 128GB" bitta model deb sanalishi kerak
-import { guessBrand } from "../../bot/text";
+import { guessBrand } from "./text";
 
 // Brend nomidan tashqari, ko'pincha tashlab yoziladigan so'zlar ("Galaxy A55" = "Samsung A55")
 const FAMILY: Record<string, string> = { apple: "iphone", samsung: "galaxy" };

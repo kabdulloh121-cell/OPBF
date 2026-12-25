@@ -3,11 +3,11 @@
 // Ishga tushirish: npm run bot  (long polling, alohida jarayon)
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
-import { Bot, InlineKeyboard, Keyboard, GrammyError, type Context } from "grammy";
+import { Bot, InlineKeyboard, InputFile, Keyboard, GrammyError, type Context } from "grammy";
 import { run, sequentialize, type RunnerHandle } from "@grammyjs/runner";
 import type { InputMediaPhoto, Message } from "grammy/types";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { Prisma, PrismaClient, type Product, type Member } from "../src/generated/prisma/client";
+import { Prisma, PrismaClient, type Product, type Member, type ExternalListing } from "../src/generated/prisma/client";
 import { slugify } from "../src/lib/slug";
 import { formatPrice, conditionLabels } from "../src/lib/format";
 import { buildCaption, channelButtons, escapeHtml, miniAppLink, type AdFields } from "../src/lib/channel-post";
@@ -15,7 +15,8 @@ import { getContactUsername, CONTACT_KEY } from "../src/lib/contact";
 import { getInstallmentTerms } from "../src/lib/installments";
 import { recordSale } from "../src/lib/sales";
 import { DraftStore, ORDER, type Draft, type Restored, type Step } from "./drafts";
-import { guessBrand, imageIdFromUrl, parsePrice, parseUsername } from "./text";
+import { guessBrand, imageIdFromUrl, parsePrice, parseUsername } from "../src/lib/text";
+import { pendingListingText, pendingListingButtons, finalPrice } from "../src/lib/external-listing-view";
 
 // ---------- Sozlamalar (.env) ----------
 
@@ -137,10 +138,12 @@ async function channelAllowed() {
 
 const drafts = new DraftStore(db);
 
-// Matn kutilayotgan boshqa so'rovlar (aloqa username, joylangan telefon narxi va tavsifi)
+// Matn kutilayotgan boshqa so'rovlar (aloqa username, joylangan telefon narxi va tavsifi,
+// yoki "telefon savdo botlari" oilasidan kelgan e'lonni qo'lda narx bilan tasdiqlash)
 type PromptBody =
   | { kind: "contactUsername" }
-  | { kind: "productPrice" | "productDescription"; productId: string };
+  | { kind: "productPrice" | "productDescription"; productId: string }
+  | { kind: "externalPrice"; listingId: string };
 type Prompt = PromptBody & { at: number };
 const prompts = new Map<number, Prompt>();
 const PROMPT_TTL_MS = 5 * 60 * 1000; // javob kutish 5 daqiqadan keyin o'z-o'zidan bekor bo'ladi
@@ -168,6 +171,10 @@ const MENU = {
   contact: "✉️ Aloqa",
   app: "🛍 Mini App",
   help: "ℹ️ Yordam",
+  // "Telefon savdo botlari" oilasidagi 7 ta mustaqil do'kon-botdan API orqali kelgan,
+  // hali tasdiqlanmagan e'lonlar (odatda tasdiqlash so'rovi darhol xabar bilan keladi,
+  // bu tugma faqat o'tkazib yuborilgan/ko'milib qolgan holatlar uchun).
+  pending: "📨 Kutilayotgan e'lonlar",
 };
 const MENU_LABELS = new Set(Object.values(MENU));
 const CANCEL = "❌ Bekor qilish";
@@ -179,6 +186,7 @@ function menuFor(a: Actor) {
   if (!isStaff(a)) return undefined;
   const kb = new Keyboard();
   kb.text(MENU.add).text(MENU.list).row().text(MENU.admin).text(MENU.help).row().text(MENU.channel).text(MENU.contact);
+  kb.row().text(MENU.pending);
   // Panel tugmasidan to'g'ridan-to'g'ri ochilsa, Telegram kimligini bermaydi va Admin bo'limi chiqmaydi.
   // Shuning uchun bu oddiy tugma: bot javobida Mini App'ni ochadigan tugma yuboradi.
   if (miniAppHttps) kb.row().text(MENU.app);
@@ -300,7 +308,9 @@ async function downloadPhoto(fileId: string) {
   return { data, mimeType: "image/jpeg" }; // Telegram rasmlari doim JPEG
 }
 
-async function uniqueSlug(d: Draft) {
+type SlugFields = { name?: string | null; storage?: string | null; color?: string | null };
+
+async function uniqueSlug(d: SlugFields) {
   const base = slugify([d.name, d.storage, d.color].filter(Boolean).join(" ")) || "telefon";
   let slug = base;
   for (let n = 2; await db.product.findUnique({ where: { slug } }); n++) slug = `${base}-${n}`;
@@ -308,7 +318,7 @@ async function uniqueSlug(d: Draft) {
 }
 
 // Ikki superadmin bir vaqtda bir xil telefon qo'shsa, slug band bo'lib qolishi mumkin: keyingisini olamiz
-async function createProduct(d: Draft, data: Omit<Prisma.ProductUncheckedCreateInput, "slug">) {
+async function createProduct(d: SlugFields, data: Omit<Prisma.ProductUncheckedCreateInput, "slug">) {
   for (let attempt = 1; ; attempt++) {
     try {
       return await db.product.create({ data: { ...data, slug: await uniqueSlug(d) }, include: { seller: true } });
@@ -316,6 +326,112 @@ async function createProduct(d: Draft, data: Omit<Prisma.ProductUncheckedCreateI
       const taken = e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
       if (!taken || attempt >= 5) throw e;
     }
+  }
+}
+
+// ---------- "Telefon savdo botlari" oilasidan kelgan e'lonlar (API orqali) ----------
+
+// Har bir tashqi do'kon uchun "o'rinbosar" sotuvchi (manfiy telegramId — botga hech
+// qachon kirmaydi, faqat Product.sellerId uchun). Kontakt sifatida umumiy
+// CONTACT_KEY (yoki bo'lmasa shu yozuvning o'zi, lekin username'i yo'q) ishlatiladi.
+async function externalSeller(shopId: number, shopName: string) {
+  return db.member.upsert({
+    where: { telegramId: BigInt(-shopId) },
+    update: {},
+    create: { telegramId: BigInt(-shopId), role: "SELLER", name: shopName, active: true, postToChannel: true },
+  });
+}
+
+// Kanalga e'lon: tashqi botdan kelgan rasm BAYTLARI (bazadagi Image'lardan) orqali — bu
+// bot o'z file_id'siga ega emas, chunki rasmni o'zi Telegram'dan olmagan.
+async function postExternalToChannel(p: ProductWithSeller, imageIds: string[]) {
+  const images = await db.image.findMany({ where: { id: { in: imageIds } } });
+  const ordered = imageIds.map((id) => images.find((i) => i.id === id)).filter((i): i is (typeof images)[number] => !!i);
+  const files = ordered.map((img) => new InputFile(img.data, "photo.jpg"));
+  const contact = await contactFor(p.seller);
+  const caption = captionFor(p, contact);
+  if (files.length <= 1) {
+    const photo = files[0];
+    if (!photo) return [];
+    return [await bot.api.sendPhoto(CHANNEL_ID, photo, { caption, parse_mode: "HTML", reply_markup: channelKeyboard(p, false, contact) })];
+  }
+  const media: InputMediaPhoto[] = files.map((f, i) => (i === 0 ? { type: "photo", media: f, caption, parse_mode: "HTML" } : { type: "photo", media: f }));
+  return bot.api.sendMediaGroup(CHANNEL_ID, media);
+}
+
+// Navbatdagi e'lonni ko'rib chiqqan barcha adminlarning xabarlarini yangilaydi
+// (biri tasdiqlasa/rad etsa, qolganlarga ham "allaqachon ko'rib chiqilgan" ko'rinsin).
+async function updateNotifiedAdmins(notifiedMessages: unknown, text: string) {
+  const notified = Array.isArray(notifiedMessages) ? (notifiedMessages as { adminId: number; messageId: number }[]) : [];
+  for (const n of notified) {
+    try {
+      await bot.api.editMessageText(n.adminId, n.messageId, text, { parse_mode: "HTML", reply_markup: { inline_keyboard: [] } });
+    } catch (e) {
+      if (!(e instanceof GrammyError && /message is not modified/i.test(e.description))) {
+        console.error("Pending e'lon xabarini yangilab bo'lmadi:", e instanceof Error ? e.message : e);
+      }
+    }
+  }
+}
+
+// Tasdiqlaydi (race-safe: ikki admin bir vaqtda bossa, faqat biri haqiqatan yaratadi) va
+// Product yaratib, kanalga joylaydi. `null` qaytsa — boshqa admin allaqachon ko'rib chiqqan.
+async function finalizeExternalApproval(ctx: MyContext, listing: ExternalListing, price: number) {
+  const claim = await db.externalListing.updateMany({
+    where: { id: listing.id, status: "pending" },
+    data: { status: "approved", reviewedBy: BigInt(ctx.from!.id), reviewedAt: new Date() },
+  });
+  if (claim.count === 0) return null;
+
+  const seller = await externalSeller(listing.shopId, listing.shopName);
+  const product = await createProduct(listing, {
+    sellerId: seller.telegramId,
+    name: listing.name,
+    brand: listing.brand,
+    price,
+    storage: listing.storage,
+    ram: listing.ram,
+    color: listing.color,
+    condition: listing.condition === "USED" ? "USED" : "NEW",
+    description: listing.description,
+    screen: listing.screen,
+    camera: listing.camera,
+    battery: listing.battery,
+    processor: listing.processor,
+    installment: listing.installment,
+    stock: 1,
+    images: listing.imageIds.map((id) => `/api/images/${id}`),
+    externalShopId: listing.shopId,
+    externalPhoneId: listing.externalPhoneId,
+  });
+  const refreshed = await refreshApp();
+
+  let channelNote = "ℹ️ Kanalga e'lon o'chirilgan yoki sozlanmagan, faqat Mini App'ga joylandi.";
+  if (await channelAllowed()) {
+    try {
+      const messages = await postExternalToChannel(product, listing.imageIds);
+      if (messages.length) {
+        await db.product.update({ where: { id: product.id }, data: { telegramMessageIds: messages.map((m) => m.message_id) } });
+      }
+      channelNote = "📣 Kanalga joylandi.";
+    } catch (e) {
+      const why = e instanceof GrammyError ? e.description : e instanceof Error ? e.message : String(e);
+      channelNote = `⚠️ Kanalga joylab bo'lmadi: ${why}`;
+    }
+  }
+  await db.externalListing.update({ where: { id: listing.id }, data: { productId: product.id } });
+  return { product, channelNote, refreshed };
+}
+
+async function showPendingExternalList(ctx: MyContext) {
+  const items = await db.externalListing.findMany({ where: { status: "pending" }, orderBy: { createdAt: "asc" }, take: 20 });
+  if (!items.length) return ctx.reply("📨 Hozircha kutilayotgan e'lon yo'q.");
+  await ctx.reply(`📨 Kutilayotgan e'lonlar: ${items.length} ta`);
+  for (const listing of items) {
+    const images = await db.image.findMany({ where: { id: { in: listing.imageIds } } });
+    const ordered = listing.imageIds.map((id) => images.find((i) => i.id === id)).filter((i): i is (typeof images)[number] => !!i);
+    if (ordered.length) await ctx.replyWithPhoto(new InputFile(ordered[0].data, "photo.jpg"));
+    await ctx.reply(pendingListingText(listing), { parse_mode: "HTML", reply_markup: new InlineKeyboard(pendingListingButtons(listing)) });
   }
 }
 
@@ -740,6 +856,7 @@ bot.hears(MENU.channel, async (ctx) => {
   await showAdminPanel(ctx);
 });
 bot.hears(MENU.contact, (ctx) => (ctx.actor.kind === "super" ? promptContactUsername(ctx) : undefined));
+bot.hears(MENU.pending, (ctx) => (ctx.actor.kind === "super" ? showPendingExternalList(ctx) : undefined));
 
 // ----- Sotuvchi tugmalari -----
 
@@ -910,6 +1027,24 @@ bot.on("message:text", async (ctx) => {
     prompts.delete(uid);
     return updateProduct(ctx, p.id, { description: text });
   }
+  if (prompt && "listingId" in prompt) {
+    const listing = await db.externalListing.findUnique({ where: { id: prompt.listingId } });
+    if (!listing || listing.status !== "pending") {
+      prompts.delete(uid);
+      return ctx.reply("Bu e'lon endi mavjud emas yoki allaqachon ko'rib chiqilgan.");
+    }
+    const price = parsePrice(text);
+    if (!price) return ctx.reply("Narxni tushunmadim. Masalan: 8 530 000");
+    prompts.delete(uid);
+    const by = ctx.from.first_name;
+    const result = await finalizeExternalApproval(ctx, listing, price);
+    if (!result) return ctx.reply("Allaqachon boshqa admin tomonidan ko'rib chiqilgan.");
+    await updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "approved", by));
+    return ctx.reply(
+      [`✅ <b>${escapeHtml(result.product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi, narxi: ${formatPrice(price)} so'm.`, result.channelNote].join("\n"),
+      { parse_mode: "HTML" },
+    );
+  }
   if (prompt) {
     if (!isStaff(ctx.actor)) {
       prompts.delete(uid);
@@ -1030,6 +1165,45 @@ bot.callbackQuery(/^(sold|back):(.+)$/, async (ctx) => {
         ? "✅ Mini App'da yangilandi. ⚠️ Kanal e'lonini tahrirlab bo'lmadi."
         : "✅ Mini App'da yangilandi.";
   await editCard(ctx, p, note);
+});
+
+// "Telefon savdo botlari" oilasidan API orqali kelgan navbatdagi e'lonni tasdiqlash/rad etish.
+// Bir nechta admin bo'lsa, qaysi biri birinchi bossa shu amal bajariladi, qolganlarga
+// xabar avtomatik "allaqachon ko'rib chiqilgan" bo'lib yangilanadi.
+bot.callbackQuery(/^ext:(approve|reject):(.+)$/, async (ctx) => {
+  if (!isStaff(ctx.actor)) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
+  const action = ctx.match[1] as "approve" | "reject";
+  const id = ctx.match[2];
+  const listing = await db.externalListing.findUnique({ where: { id } });
+  if (!listing) return ctx.answerCallbackQuery({ text: "Topilmadi" });
+  if (listing.status !== "pending") return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
+
+  const by = ctx.from.first_name;
+  if (action === "reject") {
+    const claim = await db.externalListing.updateMany({
+      where: { id, status: "pending" },
+      data: { status: "rejected", reviewedBy: BigInt(ctx.from.id), reviewedAt: new Date() },
+    });
+    if (claim.count === 0) return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
+    await ctx.answerCallbackQuery({ text: "Rad etildi" });
+    return updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "rejected", by));
+  }
+
+  if (listing.markupMode === "manual") {
+    setPrompt(ctx.from.id, { kind: "externalPrice", listingId: id });
+    return ctx.reply(
+      `💰 Yakuniy narxni (markazda chiqadigan) kiriting.\nDo'kondagi narxi: ${formatPrice(listing.price)} so'm.\nMasalan: ${formatPrice(listing.price + 30_000)}`,
+    );
+  }
+  const price = finalPrice(listing)!;
+  const result = await finalizeExternalApproval(ctx, listing, price);
+  if (!result) return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
+  await ctx.answerCallbackQuery({ text: "Tasdiqlandi" });
+  await updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "approved", by));
+  await ctx.reply(
+    [`✅ <b>${escapeHtml(result.product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi.`, result.channelNote].join("\n"),
+    { parse_mode: "HTML" },
+  );
 });
 
 bot.callbackQuery(/^inst:(on|off):(.+)$/, async (ctx) => {
