@@ -477,36 +477,6 @@ async function showBotsMenu(ctx: MyContext, edit = false) {
   }
 }
 
-bot.hears(MENU.bots, (ctx) => (ctx.actor.kind === "super" ? showBotsMenu(ctx) : undefined));
-
-bot.callbackQuery("shop:list", async (ctx) => {
-  await ctx.answerCallbackQuery();
-  await showBotsMenu(ctx, true);
-});
-
-bot.callbackQuery(/^shop:info:(\d+)$/, async (ctx) => {
-  await ctx.answerCallbackQuery();
-  const id = Number(ctx.match[1]);
-  const [active, pending] = await Promise.all([
-    db.product.count({ where: { externalShopId: id, active: true } }),
-    db.externalListing.count({ where: { shopId: id, status: "pending" } }),
-  ]);
-  const text = [
-    `🏪 <b>${escapeHtml(shopName(id))}</b> (ID: ${id})`,
-    "",
-    `📦 Hozir sotuvda: ${active} ta`,
-    `📨 Kutilayotgan (tasdiqlanmagan): ${pending} ta`,
-  ].join("\n");
-  const kb = new InlineKeyboard().text("⬅️ Orqaga", "shop:list");
-  await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => ctx.reply(text, { parse_mode: "HTML", reply_markup: kb }));
-});
-
-bot.callbackQuery("shop:new", async (ctx) => {
-  await ctx.answerCallbackQuery();
-  setPrompt(ctx.from.id, { kind: "newBotFolder" });
-  await ctx.reply("📁 Yangi botning papka nomini yozing (masalan: yangibot). Faqat harf/raqam/bo'shliq/tire, \"/\" bo'lmasin:");
-});
-
 // Mini App keshini yangilash (aks holda yangi telefon 1 soatgacha kechikib chiqadi)
 async function refreshApp() {
   if (!SITE_INTERNAL_URL || !REVALIDATE_SECRET) return false;
@@ -929,6 +899,38 @@ bot.hears(MENU.channel, async (ctx) => {
 });
 bot.hears(MENU.contact, (ctx) => (ctx.actor.kind === "super" ? promptContactUsername(ctx) : undefined));
 bot.hears(MENU.pending, (ctx) => (ctx.actor.kind === "super" ? showPendingExternalList(ctx) : undefined));
+bot.hears(MENU.bots, (ctx) => (ctx.actor.kind === "super" ? showBotsMenu(ctx) : undefined));
+
+bot.callbackQuery("shop:list", async (ctx) => {
+  if (!isStaff(ctx.actor)) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
+  await ctx.answerCallbackQuery();
+  await showBotsMenu(ctx, true);
+});
+
+bot.callbackQuery(/^shop:info:(\d+)$/, async (ctx) => {
+  if (!isStaff(ctx.actor)) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
+  await ctx.answerCallbackQuery();
+  const id = Number(ctx.match[1]);
+  const [active, pending] = await Promise.all([
+    db.product.count({ where: { externalShopId: id, active: true } }),
+    db.externalListing.count({ where: { shopId: id, status: "pending" } }),
+  ]);
+  const text = [
+    `🏪 <b>${escapeHtml(shopName(id))}</b> (ID: ${id})`,
+    "",
+    `📦 Hozir sotuvda: ${active} ta`,
+    `📨 Kutilayotgan (tasdiqlanmagan): ${pending} ta`,
+  ].join("\n");
+  const kb = new InlineKeyboard().text("⬅️ Orqaga", "shop:list");
+  await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => ctx.reply(text, { parse_mode: "HTML", reply_markup: kb }));
+});
+
+bot.callbackQuery("shop:new", async (ctx) => {
+  if (!isStaff(ctx.actor)) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
+  await ctx.answerCallbackQuery();
+  setPrompt(ctx.from.id, { kind: "newBotFolder" });
+  await ctx.reply("📁 Yangi botning papka nomini yozing (masalan: yangibot). Faqat harf/raqam/bo'shliq/tire, \"/\" bo'lmasin:");
+});
 
 // ----- Sotuvchi tugmalari -----
 
