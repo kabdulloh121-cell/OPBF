@@ -17,6 +17,8 @@ import { recordSale } from "../src/lib/sales";
 import { DraftStore, ORDER, type Draft, type Restored, type Step } from "./drafts";
 import { guessBrand, imageIdFromUrl, parsePrice, parseUsername } from "../src/lib/text";
 import { pendingListingText, pendingListingButtons, finalPrice } from "../src/lib/external-listing-view";
+import { EXTERNAL_SHOPS, shopName } from "../src/lib/external-shops";
+import { buildNewBotPrompt } from "../src/lib/new-bot-prompt";
 
 // ---------- Sozlamalar (.env) ----------
 
@@ -143,7 +145,10 @@ const drafts = new DraftStore(db);
 type PromptBody =
   | { kind: "contactUsername" }
   | { kind: "productPrice" | "productDescription"; productId: string }
-  | { kind: "externalPrice"; listingId: string };
+  | { kind: "externalPrice"; listingId: string }
+  | { kind: "newBotFolder" }
+  | { kind: "newBotToken"; folder: string }
+  | { kind: "newBotAdmin"; folder: string; token: string };
 type Prompt = PromptBody & { at: number };
 const prompts = new Map<number, Prompt>();
 const PROMPT_TTL_MS = 5 * 60 * 1000; // javob kutish 5 daqiqadan keyin o'z-o'zidan bekor bo'ladi
@@ -175,6 +180,8 @@ const MENU = {
   // hali tasdiqlanmagan e'lonlar (odatda tasdiqlash so'rovi darhol xabar bilan keladi,
   // bu tugma faqat o'tkazib yuborilgan/ko'milib qolgan holatlar uchun).
   pending: "📨 Kutilayotgan e'lonlar",
+  // "Telefon savdo botlari" oilasidagi mustaqil do'kon-botlar ro'yxati + yangisini qo'shish.
+  bots: "🏪 Botlar",
 };
 const MENU_LABELS = new Set(Object.values(MENU));
 const CANCEL = "❌ Bekor qilish";
@@ -187,6 +194,7 @@ function menuFor(a: Actor) {
   const kb = new Keyboard();
   kb.text(MENU.add).text(MENU.list).row().text(MENU.admin).text(MENU.help).row().text(MENU.channel).text(MENU.contact);
   kb.row().text(MENU.pending);
+  kb.row().text(MENU.bots);
   // Panel tugmasidan to'g'ridan-to'g'ri ochilsa, Telegram kimligini bermaydi va Admin bo'limi chiqmaydi.
   // Shuning uchun bu oddiy tugma: bot javobida Mini App'ni ochadigan tugma yuboradi.
   if (miniAppHttps) kb.row().text(MENU.app);
@@ -434,6 +442,70 @@ async function showPendingExternalList(ctx: MyContext) {
     await ctx.reply(pendingListingText(listing), { parse_mode: "HTML", reply_markup: new InlineKeyboard(pendingListingButtons(listing)) });
   }
 }
+
+// ---------- "🏪 Botlar" — telefon savdo botlari oilasi ----------
+
+const NEXT_SHOP_ID_KEY = "externalNextShopId";
+const FIRST_FREE_SHOP_ID = 8; // 1-7 band (mbromobile...samsungchi)
+
+// Har chaqirilganda raqamni oshirib qaytaradi — ikki marta bir xil ID berilmasligi uchun.
+async function takeNextShopId() {
+  const row = await db.setting.findUnique({ where: { key: NEXT_SHOP_ID_KEY } });
+  const current = row ? Number(row.value) : FIRST_FREE_SHOP_ID;
+  await db.setting.upsert({
+    where: { key: NEXT_SHOP_ID_KEY },
+    update: { value: String(current + 1) },
+    create: { key: NEXT_SHOP_ID_KEY, value: String(current + 1) },
+  });
+  return current;
+}
+
+function botsListKeyboard() {
+  const kb = new InlineKeyboard();
+  for (const [id, name] of Object.entries(EXTERNAL_SHOPS)) kb.text(`${id}. ${name}`, `shop:info:${id}`).row();
+  kb.text("➕ Yangi bot qo'shish", "shop:new");
+  return kb;
+}
+
+async function showBotsMenu(ctx: MyContext, edit = false) {
+  const text = "🏪 <b>Telefon savdo botlari</b>\n\nBiror botni tanlang, yoki yangisini qo'shing:";
+  const kb = botsListKeyboard();
+  if (edit) {
+    await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => ctx.reply(text, { parse_mode: "HTML", reply_markup: kb }));
+  } else {
+    await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
+  }
+}
+
+bot.hears(MENU.bots, (ctx) => (ctx.actor.kind === "super" ? showBotsMenu(ctx) : undefined));
+
+bot.callbackQuery("shop:list", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showBotsMenu(ctx, true);
+});
+
+bot.callbackQuery(/^shop:info:(\d+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  const id = Number(ctx.match[1]);
+  const [active, pending] = await Promise.all([
+    db.product.count({ where: { externalShopId: id, active: true } }),
+    db.externalListing.count({ where: { shopId: id, status: "pending" } }),
+  ]);
+  const text = [
+    `🏪 <b>${escapeHtml(shopName(id))}</b> (ID: ${id})`,
+    "",
+    `📦 Hozir sotuvda: ${active} ta`,
+    `📨 Kutilayotgan (tasdiqlanmagan): ${pending} ta`,
+  ].join("\n");
+  const kb = new InlineKeyboard().text("⬅️ Orqaga", "shop:list");
+  await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => ctx.reply(text, { parse_mode: "HTML", reply_markup: kb }));
+});
+
+bot.callbackQuery("shop:new", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  setPrompt(ctx.from.id, { kind: "newBotFolder" });
+  await ctx.reply("📁 Yangi botning papka nomini yozing (masalan: yangibot). Faqat harf/raqam/bo'shliq/tire, \"/\" bo'lmasin:");
+});
 
 // Mini App keshini yangilash (aks holda yangi telefon 1 soatgacha kechikib chiqadi)
 async function refreshApp() {
@@ -1044,6 +1116,35 @@ bot.on("message:text", async (ctx) => {
       [`✅ <b>${escapeHtml(result.product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi, narxi: ${formatPrice(price)} so'm.`, result.channelNote].join("\n"),
       { parse_mode: "HTML" },
     );
+  }
+  if (prompt && prompt.kind === "newBotFolder") {
+    const folder = text.trim();
+    if (folder.length < 2 || folder.length > 60 || /[/\\]/.test(folder)) {
+      return ctx.reply("Papka nomi noto'g'ri (2-60 belgi, \"/\" yoki \"\\\\\" bo'lmasin). Qaytadan yozing:");
+    }
+    setPrompt(uid, { kind: "newBotToken", folder });
+    return ctx.reply("🔑 Bot tokenini yozing (@BotFather bergan):");
+  }
+  if (prompt && prompt.kind === "newBotToken") {
+    const token = text.trim();
+    if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(token)) {
+      return ctx.reply("Token noto'g'ri ko'rinishda (masalan: 123456789:AAabc...). Qaytadan yozing:");
+    }
+    setPrompt(uid, { kind: "newBotAdmin", folder: prompt.folder, token });
+    return ctx.reply("👤 Admin Telegram ID'sini yozing (faqat raqam, /id buyrug'i bilan bilib olinadi):");
+  }
+  if (prompt && prompt.kind === "newBotAdmin") {
+    const adminId = Number(text.trim());
+    if (!Number.isSafeInteger(adminId) || adminId <= 0) {
+      return ctx.reply("ID noto'g'ri. Faqat son yozing:");
+    }
+    prompts.delete(uid);
+    const shopId = await takeNextShopId();
+    const promptText = buildNewBotPrompt({ folder: prompt.folder, token: prompt.token, adminId, shopId });
+    await ctx.reply(
+      `✅ Tayyor! Shu matnni butunlay nusxalab, serverdagi Claude Code chatiga tashlang:`,
+    );
+    return ctx.reply(`<pre>${escapeHtml(promptText)}</pre>`, { parse_mode: "HTML" });
   }
   if (prompt) {
     if (!isStaff(ctx.actor)) {
