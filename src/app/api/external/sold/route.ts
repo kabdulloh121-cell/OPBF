@@ -5,8 +5,8 @@ import { validExternalSecret } from "@/lib/external-auth";
 import { recordSale } from "@/lib/sales";
 import { buildCaption, channelButtons, miniAppLink } from "@/lib/channel-post";
 import { getContactUsername } from "@/lib/contact";
-import { editTelegramCaption, editTelegramMessage } from "@/lib/telegram-notify";
-import { pendingListingText } from "@/lib/external-listing-view";
+import { editTelegramCaption } from "@/lib/telegram-notify";
+import { cancelPendingListing } from "@/lib/external-pending";
 
 // "Telefon savdo botlari" oilasidagi bironta bot egasi o'z botida telefonni "Sotildi"
 // deb belgilasa shu yo'lga xabar beradi. Agar shu telefon allaqachon tasdiqlanib
@@ -58,16 +58,7 @@ export async function POST(req: Request) {
     return Response.json({ ok: true, productId: p.id });
   }
 
-  const pending = await db.externalListing.findFirst({
-    where: { shopId, externalPhoneId, status: "pending" },
-  });
-  if (pending) {
-    await db.externalListing.updateMany({ where: { id: pending.id, status: "pending" }, data: { status: "cancelled" } });
-    const text = pendingListingText(pending, "cancelled");
-    const notified = Array.isArray(pending.notifiedMessages) ? (pending.notifiedMessages as { adminId: number; messageId: number }[]) : [];
-    for (const n of notified) {
-      await editTelegramMessage(n.adminId, n.messageId, text).catch(() => {});
-    }
+  if (await cancelPendingListing(shopId, externalPhoneId)) {
     return Response.json({ ok: true, note: "navbatdagi e'lon bekor qilindi" });
   }
 
