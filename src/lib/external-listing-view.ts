@@ -1,4 +1,7 @@
-import "server-only";
+// Diqqat: bu fayl Next.js API route'lari TOMONIDAN HAM, bot/index.ts (tsx, Next.js'dan
+// tashqarida) TOMONIDAN HAM import qilinadi — shuning uchun "server-only" import qilinMAYDI
+// (u faqat Next.js bundler ichida ishlaydi, tsx orqali to'g'ridan-to'g'ri ishga tushirilganda
+// "Cannot find module" xatosi beradi).
 import { formatPrice } from "./format";
 import { escapeHtml } from "./channel-post";
 import { shopName } from "./external-shops";
