@@ -3,6 +3,8 @@ import { db } from "@/lib/db";
 import { validExternalSecret } from "@/lib/external-auth";
 import { guessBrand } from "@/lib/text";
 import { shopName } from "@/lib/external-shops";
+import { acceptListing } from "@/lib/external-listings";
+import { closeAdminMessages } from "@/lib/external-pending";
 import { pendingListingText, pendingListingButtons } from "@/lib/external-listing-view";
 import { sendTelegramMessage, sendTelegramPhoto, sendTelegramMediaGroup, externalAdminIds } from "@/lib/telegram-notify";
 
@@ -10,6 +12,7 @@ import { sendTelegramMessage, sendTelegramPhoto, sendTelegramMediaGroup, externa
 // yuborganda chaqiradi. Rasm+ma'lumot qabul qilinadi, @Onlinephonerobot adminlariga
 // tasdiqlash so'rovi bilan yuboriladi. Hech narsa hali Mini App'ga/kanalga CHIQMAYDI —
 // bot/index.ts'dagi "ext:approve" tugmasi bosilgandagina Product yaratiladi.
+// Bir telefon qayta yuborilsa, ikkinchi e'lon ochilmaydi (qoidasi: src/lib/external-listings.ts).
 
 const imageSchema = z.object({
   mimeType: z.string().min(1).max(100),
@@ -59,15 +62,10 @@ export async function POST(req: Request) {
     buffers.push(buf);
   }
 
-  const imageIds: string[] = [];
   try {
-    for (let i = 0; i < buffers.length; i++) {
-      const img = await db.image.create({ data: { mimeType: body.images[i].mimeType, data: new Uint8Array(buffers[i]) } });
-      imageIds.push(img.id);
-    }
-
-    const listing = await db.externalListing.create({
-      data: {
+    const result = await acceptListing(
+      db,
+      {
         shopId: body.shopId,
         shopName: body.shopName || shopName(body.shopId),
         externalPhoneId: body.externalPhoneId,
@@ -86,9 +84,14 @@ export async function POST(req: Request) {
         battery: body.battery ?? null,
         processor: body.processor ?? null,
         installment: body.installment ?? false,
-        imageIds,
       },
-    });
+      buffers.map((b, i) => ({ mimeType: body.images[i].mimeType, data: new Uint8Array(b) })),
+    );
+    if (result.kind === "pending") return Response.json({ ok: true, id: result.id, note: "bu e'lon allaqachon navbatda" });
+    if (result.kind === "onSale") return Response.json({ ok: true, id: result.id, note: "bu telefon allaqachon sotuvda" });
+
+    const { listing, replaced } = result;
+    await closeAdminMessages(replaced, "replaced");
 
     const text = pendingListingText(listing);
     const buttons = pendingListingButtons(listing);
@@ -107,7 +110,6 @@ export async function POST(req: Request) {
 
     return Response.json({ ok: true, id: listing.id });
   } catch (e) {
-    if (imageIds.length) await db.image.deleteMany({ where: { id: { in: imageIds } } }).catch(() => {});
     console.error("[external] yangi e'lonni qabul qilib bo'lmadi:", e instanceof Error ? e.message : e);
     return Response.json({ error: "Ichki xato" }, { status: 500 });
   }

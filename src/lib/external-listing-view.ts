@@ -23,7 +23,7 @@ export function finalPrice(l: Pick<ExternalListingLike, "price" | "markupMode" |
   return l.markupMode === "auto" ? l.price + l.markupAmount : null; // null = qo'lda tasdiqlashda kiritiladi
 }
 
-export function pendingListingText(l: ExternalListingLike, status?: "approved" | "rejected" | "cancelled", by?: string) {
+export function pendingListingText(l: ExternalListingLike, status?: "approved" | "rejected" | "cancelled" | "removed" | "replaced" | "duplicate", by?: string) {
   const lines = [`📨 <b>Yangi e'lon</b> — <b>${escapeHtml(l.shopName || shopName(l.shopId))}</b> dan (🏪 #${l.shopId})`, ""];
   lines.push(`📱 ${escapeHtml(l.name)}`);
   const specs = [l.storage, l.color, l.condition].filter(Boolean).map((s) => escapeHtml(String(s)));
@@ -35,6 +35,9 @@ export function pendingListingText(l: ExternalListingLike, status?: "approved" |
   if (status === "approved") lines.push("", `✅ Tasdiqlandi${by ? ` (${escapeHtml(by)})` : ""}.`);
   else if (status === "rejected") lines.push("", `❌ Rad etildi${by ? ` (${escapeHtml(by)})` : ""}.`);
   else if (status === "cancelled") lines.push("", "⚠️ Bekor qilindi — telefon tasdiqlanishdan oldin sotilgan.");
+  else if (status === "removed") lines.push("", "⚠️ Bekor qilindi — do'kon telefonni sotuvdan olgan.");
+  else if (status === "replaced") lines.push("", "🔄 Do'kon bu e'lonni yangiladi — yangi xabarni tasdiqlang.");
+  else if (status === "duplicate") lines.push("", "ℹ️ Bu telefon allaqachon sotuvda — takror e'lon yopildi.");
   return lines.join("\n");
 }
 

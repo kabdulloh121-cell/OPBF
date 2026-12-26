@@ -17,6 +17,7 @@ import { recordSale } from "../src/lib/sales";
 import { DraftStore, ORDER, type Draft, type Restored, type Step } from "./drafts";
 import { guessBrand, imageIdFromUrl, parsePrice, parseUsername } from "../src/lib/text";
 import { pendingListingText, pendingListingButtons, finalPrice } from "../src/lib/external-listing-view";
+import { lockExternalPhone, onSale } from "../src/lib/external-listings";
 import { EXTERNAL_SHOPS, shopName } from "../src/lib/external-shops";
 import { buildNewBotPrompt } from "../src/lib/new-bot-prompt";
 
@@ -318,18 +319,18 @@ async function downloadPhoto(fileId: string) {
 
 type SlugFields = { name?: string | null; storage?: string | null; color?: string | null };
 
-async function uniqueSlug(d: SlugFields) {
+async function uniqueSlug(d: SlugFields, client: Prisma.TransactionClient) {
   const base = slugify([d.name, d.storage, d.color].filter(Boolean).join(" ")) || "telefon";
   let slug = base;
-  for (let n = 2; await db.product.findUnique({ where: { slug } }); n++) slug = `${base}-${n}`;
+  for (let n = 2; await client.product.findUnique({ where: { slug } }); n++) slug = `${base}-${n}`;
   return slug;
 }
 
-// Ikki superadmin bir vaqtda bir xil telefon qo'shsa, slug band bo'lib qolishi mumkin: keyingisini olamiz
-async function createProduct(d: SlugFields, data: Omit<Prisma.ProductUncheckedCreateInput, "slug">) {
+// Ikki superadmin bir vaqtda bir xil telefon qo'shsa, slug band bo'lib qolishi mumkin: amalni qaytadan bajaramiz
+async function retryTakenSlug<T>(work: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await db.product.create({ data: { ...data, slug: await uniqueSlug(d) }, include: { seller: true } });
+      return await work();
     } catch (e) {
       const taken = e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
       if (!taken || attempt >= 5) throw e;
@@ -337,13 +338,17 @@ async function createProduct(d: SlugFields, data: Omit<Prisma.ProductUncheckedCr
   }
 }
 
+async function createProduct(d: SlugFields, data: Omit<Prisma.ProductUncheckedCreateInput, "slug">, client: Prisma.TransactionClient = db) {
+  return client.product.create({ data: { ...data, slug: await uniqueSlug(d, client) }, include: { seller: true } });
+}
+
 // ---------- "Telefon savdo botlari" oilasidan kelgan e'lonlar (API orqali) ----------
 
 // Har bir tashqi do'kon uchun "o'rinbosar" sotuvchi (manfiy telegramId — botga hech
 // qachon kirmaydi, faqat Product.sellerId uchun). Kontakt sifatida umumiy
 // CONTACT_KEY (yoki bo'lmasa shu yozuvning o'zi, lekin username'i yo'q) ishlatiladi.
-async function externalSeller(shopId: number, shopName: string) {
-  return db.member.upsert({
+async function externalSeller(tx: Prisma.TransactionClient, shopId: number, shopName: string) {
+  return tx.member.upsert({
     where: { telegramId: BigInt(-shopId) },
     update: {},
     create: { telegramId: BigInt(-shopId), role: "SELLER", name: shopName, active: true, postToChannel: true },
@@ -382,53 +387,98 @@ async function updateNotifiedAdmins(notifiedMessages: unknown, text: string) {
   }
 }
 
-// Tasdiqlaydi (race-safe: ikki admin bir vaqtda bossa, faqat biri haqiqatan yaratadi) va
-// Product yaratib, kanalga joylaydi. `null` qaytsa — boshqa admin allaqachon ko'rib chiqqan.
-async function finalizeExternalApproval(ctx: MyContext, listing: ExternalListing, price: number) {
-  const claim = await db.externalListing.updateMany({
-    where: { id: listing.id, status: "pending" },
-    data: { status: "approved", reviewedBy: BigInt(ctx.from!.id), reviewedAt: new Date() },
-  });
-  if (claim.count === 0) return null;
-
-  const seller = await externalSeller(listing.shopId, listing.shopName);
-  const product = await createProduct(listing, {
-    sellerId: seller.telegramId,
-    name: listing.name,
-    brand: listing.brand,
-    price,
-    storage: listing.storage,
-    ram: listing.ram,
-    color: listing.color,
-    condition: listing.condition === "USED" ? "USED" : "NEW",
-    description: listing.description,
-    screen: listing.screen,
-    camera: listing.camera,
-    battery: listing.battery,
-    processor: listing.processor,
-    installment: listing.installment,
-    stock: 1,
-    images: listing.imageIds.map((id) => `/api/images/${id}`),
-    externalShopId: listing.shopId,
-    externalPhoneId: listing.externalPhoneId,
-  });
-  const refreshed = await refreshApp();
-
-  let channelNote = "ℹ️ Kanalga e'lon o'chirilgan yoki sozlanmagan, faqat Mini App'ga joylandi.";
-  if (await channelAllowed()) {
-    try {
-      const messages = await postExternalToChannel(product, listing.imageIds);
-      if (messages.length) {
-        await db.product.update({ where: { id: product.id }, data: { telegramMessageIds: messages.map((m) => m.message_id) } });
+// Tasdiqlangan deb belgilash va Product yaratish bitta tranzaksiyada: biri bajarilmasa, ikkalasi ham bekor bo'ladi va
+// e'lon navbatda qoladi. `reviewed`: boshqa admin ko'rib chiqqan, `onSale`: shu telefon allaqachon sotuvda.
+async function approveListing(ctx: MyContext, listing: ExternalListing, price: number): Promise<ProductWithSeller | "reviewed" | "onSale"> {
+  return retryTakenSlug(() =>
+    db.$transaction(async (tx) => {
+      await lockExternalPhone(tx, listing);
+      const review = { reviewedBy: BigInt(ctx.from!.id), reviewedAt: new Date() };
+      const claim = await tx.externalListing.updateMany({ where: { id: listing.id, status: "pending" }, data: { status: "approved", ...review } });
+      if (claim.count === 0) return "reviewed" as const;
+      if (await tx.product.findFirst({ where: onSale(listing), select: { id: true } })) {
+        await tx.externalListing.update({ where: { id: listing.id }, data: { status: "cancelled" } });
+        await tx.image.deleteMany({ where: { id: { in: listing.imageIds } } });
+        return "onSale" as const;
       }
-      channelNote = "📣 Kanalga joylandi.";
-    } catch (e) {
-      const why = e instanceof GrammyError ? e.description : e instanceof Error ? e.message : String(e);
-      channelNote = `⚠️ Kanalga joylab bo'lmadi: ${why}`;
+      const seller = await externalSeller(tx, listing.shopId, listing.shopName);
+      const product = await createProduct(
+        listing,
+        {
+          sellerId: seller.telegramId,
+          name: listing.name,
+          brand: listing.brand,
+          price,
+          storage: listing.storage,
+          ram: listing.ram,
+          color: listing.color,
+          condition: listing.condition === "USED" ? "USED" : "NEW",
+          description: listing.description,
+          screen: listing.screen,
+          camera: listing.camera,
+          battery: listing.battery,
+          processor: listing.processor,
+          installment: listing.installment,
+          stock: 1,
+          images: listing.imageIds.map((id) => `/api/images/${id}`),
+          externalShopId: listing.shopId,
+          externalPhoneId: listing.externalPhoneId,
+        },
+        tx,
+      );
+      await tx.externalListing.update({ where: { id: listing.id }, data: { productId: product.id } });
+      return product;
+    }),
+  );
+}
+
+// Tasdiqlangan telefonni kanalga joylaydi, natijasini admin uchun matn qilib qaytaradi
+async function announceExternal(product: ProductWithSeller, imageIds: string[]) {
+  if (!(await channelAllowed())) return "ℹ️ Kanalga e'lon o'chirilgan yoki sozlanmagan, faqat Mini App'ga joylandi.";
+  try {
+    const messages = await postExternalToChannel(product, imageIds);
+    if (messages.length) {
+      const ids = messages.map((m) => m.message_id);
+      const [now] = await db.product.updateManyAndReturn({ where: { id: product.id }, data: { telegramMessageIds: ids }, include: { seller: true } });
+      // Joylash davom etayotganda do'kon telefonni sotgan yoki olib tashlagan bo'lishi mumkin
+      if (!now) {
+        await bot.api.deleteMessages(CHANNEL_ID, ids);
+        return "ℹ️ Do'kon telefonni shu orada olib tashladi, kanaldagi e'lon ham o'chirildi.";
+      }
+      if (now.stock === 0) await updateChannelPost(now, true);
     }
+    return "📣 Kanalga joylandi.";
+  } catch (e) {
+    const why = e instanceof GrammyError ? e.description : e instanceof Error ? e.message : String(e);
+    return `⚠️ Kanalga joylab bo'lmadi: ${why}`;
   }
-  await db.externalListing.update({ where: { id: listing.id }, data: { productId: product.id } });
-  return { product, channelNote, refreshed };
+}
+
+// Tasdiqlash tugmasi va narx kiritilgandan keyingi umumiy qism
+async function finishApproval(ctx: MyContext, listing: ExternalListing, price: number) {
+  let product: Awaited<ReturnType<typeof approveListing>>;
+  try {
+    product = await approveListing(ctx, listing, price);
+  } catch (e) {
+    console.error("Tashqi e'lonni tasdiqlashda xato:", e);
+    await ctx.reply(`⚠️ <b>${escapeHtml(listing.name)}</b> joylanmadi: bazada xato. E'lon navbatda qoldi, qayta urinib ko'ring.`, {
+      parse_mode: "HTML",
+      reply_markup: new InlineKeyboard().text("🔁 Qayta urinish", `ext:approve:${listing.id}`),
+    });
+    return;
+  }
+  if (product === "reviewed") return ctx.reply("Bu e'lon allaqachon ko'rib chiqilgan yoki bekor qilingan.");
+  if (product === "onSale") {
+    await updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "duplicate"));
+    return ctx.reply(`ℹ️ <b>${escapeHtml(listing.name)}</b> allaqachon sotuvda, takror e'lon yopildi.`, { parse_mode: "HTML" });
+  }
+  await refreshApp();
+  const channelNote = await announceExternal(product, listing.imageIds);
+  await updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "approved", ctx.from!.first_name));
+  return ctx.reply(
+    [`✅ <b>${escapeHtml(product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi, narxi: ${formatPrice(price)} so'm.`, escapeHtml(channelNote)].join("\n"),
+    { parse_mode: "HTML" },
+  );
 }
 
 async function showPendingExternalList(ctx: MyContext) {
@@ -603,7 +653,7 @@ async function publish(ctx: MyContext, d: Draft) {
         const img = await db.image.create({ data: { mimeType, data } });
         imageIds.push(img.id);
       }
-      product = await createProduct(d, {
+      const data = {
         id: d.productId,
         sellerId: seller.telegramId,
         name: d.name!,
@@ -616,7 +666,8 @@ async function publish(ctx: MyContext, d: Draft) {
         installment: d.installment ?? false,
         stock: 1,
         images: imageIds.map((id) => `/api/images/${id}`),
-      });
+      };
+      product = await retryTakenSlug(() => createProduct(d, data));
     } catch (e) {
       // Yarim yuklangan rasmlar bazada qolib ketmasin
       if (imageIds.length) await db.image.deleteMany({ where: { id: { in: imageIds } } }).catch(() => {});
@@ -1110,14 +1161,7 @@ bot.on("message:text", async (ctx) => {
     const price = parsePrice(text);
     if (!price) return ctx.reply("Narxni tushunmadim. Masalan: 8 530 000");
     prompts.delete(uid);
-    const by = ctx.from.first_name;
-    const result = await finalizeExternalApproval(ctx, listing, price);
-    if (!result) return ctx.reply("Allaqachon boshqa admin tomonidan ko'rib chiqilgan.");
-    await updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "approved", by));
-    return ctx.reply(
-      [`✅ <b>${escapeHtml(result.product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi, narxi: ${formatPrice(price)} so'm.`, result.channelNote].join("\n"),
-      { parse_mode: "HTML" },
-    );
+    return finishApproval(ctx, listing, price);
   }
   if (prompt && prompt.kind === "newBotFolder") {
     const folder = text.trim();
@@ -1298,15 +1342,8 @@ bot.callbackQuery(/^ext:(approve|reject):(.+)$/, async (ctx) => {
       `💰 Yakuniy narxni (markazda chiqadigan) kiriting.\nDo'kondagi narxi: ${formatPrice(listing.price)} so'm.\nMasalan: ${formatPrice(listing.price + 30_000)}`,
     );
   }
-  const price = finalPrice(listing)!;
-  const result = await finalizeExternalApproval(ctx, listing, price);
-  if (!result) return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
-  await ctx.answerCallbackQuery({ text: "Tasdiqlandi" });
-  await updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "approved", by));
-  await ctx.reply(
-    [`✅ <b>${escapeHtml(result.product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi.`, result.channelNote].join("\n"),
-    { parse_mode: "HTML" },
-  );
+  await ctx.answerCallbackQuery({ text: "Joylanmoqda…" });
+  await finishApproval(ctx, listing, finalPrice(listing)!);
 });
 
 bot.callbackQuery(/^inst:(on|off):(.+)$/, async (ctx) => {

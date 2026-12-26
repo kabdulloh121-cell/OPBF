@@ -2,8 +2,8 @@ import { z } from "zod";
 import { revalidateTag } from "next/cache";
 import { db } from "@/lib/db";
 import { validExternalSecret } from "@/lib/external-auth";
-import { imageIdFromUrl } from "@/lib/text";
-import { cancelPendingListing } from "@/lib/external-pending";
+import { removeExternal } from "@/lib/external-listings";
+import { closeAdminMessages } from "@/lib/external-pending";
 
 // "Telefon savdo botlari" oilasidagi bironta bot egasi o'z botida telefonni SOTMASDAN
 // "🗑 Sotuvdan olish" qilsa (masalan xato kiritilgan yoki boshqa sababdan), shu yo'lga
@@ -42,21 +42,14 @@ export async function POST(req: Request) {
   if (!parsed.success) {
     return Response.json({ error: "Ma'lumot noto'g'ri", details: parsed.error.flatten() }, { status: 400 });
   }
-  const { shopId, externalPhoneId } = parsed.data;
-
-  const existing = await db.product.findFirst({ where: { externalShopId: shopId, externalPhoneId } });
-  if (existing) {
-    await db.product.delete({ where: { id: existing.id } });
-    const imageIds = existing.images.map(imageIdFromUrl).filter((id): id is string => !!id);
-    if (imageIds.length) await db.image.deleteMany({ where: { id: { in: imageIds } } }).catch(() => {});
+  const { removed, cancelled } = await removeExternal(db, parsed.data);
+  if (removed.length) {
     revalidateTag("products", { expire: 0 });
-    await deleteChannelMessages(existing.telegramMessageIds);
-    return Response.json({ ok: true, note: "Mini App'dan va kanaldan o'chirildi" });
+    await deleteChannelMessages(removed.flatMap((p) => p.telegramMessageIds));
   }
+  await closeAdminMessages(cancelled, "removed");
 
-  if (await cancelPendingListing(shopId, externalPhoneId)) {
-    return Response.json({ ok: true, note: "navbatdagi e'lon bekor qilindi" });
-  }
-
+  if (removed.length) return Response.json({ ok: true, note: "Mini App'dan va kanaldan o'chirildi" });
+  if (cancelled.length) return Response.json({ ok: true, note: "navbatdagi e'lon bekor qilindi" });
   return Response.json({ ok: true, note: "topilmadi (hali sukuna tomonida umuman yo'q edi)" });
 }
