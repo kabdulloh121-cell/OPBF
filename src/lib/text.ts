@@ -1,18 +1,5 @@
 // Kiritilgan qiymatlarni tahlil qilish (Telegram'ga bog'liq emas, alohida sinash mumkin)
 
-// "12 500 000", "12.500.000", "12500000 so'm", "12,5 mln", "850 ming" -> so'mda butun son
-export function parsePrice(input: string): number | null {
-  const t = input.toLowerCase().replace(/so['ʻʼ‘’`]?m|сум|sum|uzs/g, "").trim();
-  const mult = /(mln|million|млн)/.test(t) ? 1_000_000 : /(ming|тыс|k\b)/.test(t) ? 1_000 : 1;
-  const numPart = t.replace(/(mln|million|млн|ming|тыс|k\b)/g, "").replace(/\s/g, "");
-  let value: number;
-  if (mult > 1) value = Number(numPart.replace(",", "."));
-  else value = Number(numPart.replace(/[.,]/g, ""));
-  if (!Number.isFinite(value) || value <= 0) return null;
-  const result = Math.round(value * mult);
-  return result >= 1000 && result <= 2_000_000_000 ? result : null;
-}
-
 // Telefon nomidan brendni taxmin qilish
 const BRAND_HINTS: [RegExp, string][] = [
   [/\b(iphone|apple|ipad)\b/i, "Apple"],

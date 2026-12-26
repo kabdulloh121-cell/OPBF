@@ -10,7 +10,8 @@ export type Draft = {
   photos: string[]; // Telegram file_id
   name?: string;
   brand?: string;
-  price?: number;
+  price?: number; // so'mda
+  priceUsd?: number | null; // narx dollarda qo'yilgan bo'lsa; price shundan hisoblanadi
   storage?: string | null;
   color?: string | null;
   condition?: "NEW" | "USED";

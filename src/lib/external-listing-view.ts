@@ -3,7 +3,9 @@
 // (u faqat Next.js bundler ichida ishlaydi, tsx orqali to'g'ridan-to'g'ri ishga tushirilganda
 // "Cannot find module" xatosi beradi).
 import { formatPrice } from "./format";
+import { formatMoney, priceText, type Currency, type Money, type Priced } from "./money";
 import { escapeHtml } from "./channel-post";
+import { unclearPrice } from "./external-listings";
 import { shopName } from "./external-shops";
 
 export type ExternalListingLike = {
@@ -15,12 +17,19 @@ export type ExternalListingLike = {
   color: string | null;
   condition: string | null;
   price: number;
+  currency: string;
   markupMode: string;
   markupAmount: number;
 };
 
-export function finalPrice(l: Pick<ExternalListingLike, "price" | "markupMode" | "markupAmount">) {
-  return l.markupMode === "auto" ? l.price + l.markupAmount : null; // null = qo'lda tasdiqlashda kiritiladi
+type ListingPrice = Pick<ExternalListingLike, "price" | "currency" | "markupMode" | "markupAmount">;
+
+export const shopMoney = (l: Pick<ListingPrice, "price" | "currency">): Money => ({ currency: l.currency as Currency, value: l.price });
+
+// null = narxni admin tasdiqlayotganda yozadi (ustama qo'lda yoki do'kon narxining valyutasi noaniq)
+export function finalPrice(l: ListingPrice): Money | null {
+  if (l.markupMode !== "auto" || unclearPrice(l)) return null;
+  return { currency: l.currency as Currency, value: l.price + l.markupAmount };
 }
 
 export function pendingListingText(l: ExternalListingLike, status?: "approved" | "rejected" | "cancelled" | "removed" | "replaced" | "duplicate", by?: string) {
@@ -28,10 +37,15 @@ export function pendingListingText(l: ExternalListingLike, status?: "approved" |
   lines.push(`📱 ${escapeHtml(l.name)}`);
   const specs = [l.storage, l.color, l.condition].filter(Boolean).map((s) => escapeHtml(String(s)));
   if (specs.length) lines.push(specs.join("  ·  "));
-  lines.push(`💰 Narxi (do'konda): <b>${formatPrice(l.price)} so'm</b>`);
+  const markup = formatMoney({ currency: l.currency as Currency, value: l.markupAmount });
   const fp = finalPrice(l);
-  if (fp !== null) lines.push(`🔼 Ustama: avtomatik +${formatPrice(l.markupAmount)} so'm → markazda <b>${formatPrice(fp)} so'm</b> bo'ladi`);
-  else lines.push("🔼 Ustama: qo'lda kiritiladi — tasdiqlaganda narx so'raladi");
+  if (unclearPrice(l)) {
+    lines.push(`💰 Narxi (do'konda): <b>${formatPrice(l.price)}</b>`);
+    if (!status) lines.push("⚠️ Bu so'mmi yoki dollarmi, noaniq. Tasdiqlaganda yakuniy narxni valyutasi bilan yozasiz.");
+    if (l.markupMode === "auto") lines.push(`🔼 Do'kon belgilagan ustama: +${markup}`);
+  } else lines.push(`💰 Narxi (do'konda): <b>${formatMoney(shopMoney(l))}</b>`);
+  if (fp) lines.push(`🔼 Ustama: avtomatik +${markup} → markazda <b>${formatMoney(fp)}</b> bo'ladi`);
+  else if (!unclearPrice(l)) lines.push("🔼 Ustama: qo'lda kiritiladi — tasdiqlaganda narx so'raladi");
   if (status === "approved") lines.push("", `✅ Tasdiqlandi${by ? ` (${escapeHtml(by)})` : ""}.`);
   else if (status === "rejected") lines.push("", `❌ Rad etildi${by ? ` (${escapeHtml(by)})` : ""}.`);
   else if (status === "cancelled") lines.push("", "⚠️ Bekor qilindi — telefon tasdiqlanishdan oldin sotilgan.");
@@ -41,14 +55,23 @@ export function pendingListingText(l: ExternalListingLike, status?: "approved" |
   return lines.join("\n");
 }
 
-export function pendingListingButtons(l: Pick<ExternalListingLike, "id" | "markupMode">) {
+export function pendingListingButtons(l: ListingPrice & { id: string }) {
   const approve =
-    l.markupMode === "auto"
+    finalPrice(l)
       ? { text: "✅ Tasdiqlash", callback_data: `ext:approve:${l.id}` }
       : { text: "✏️ Narx kiritib tasdiqlash", callback_data: `ext:approve:${l.id}` };
   return [[approve], [{ text: "❌ Rad etish", callback_data: `ext:reject:${l.id}` }]];
 }
 
-export function priceChangedText(p: { name: string; price: number }, before: number, shop: string) {
-  return `💰 <b>${escapeHtml(p.name)}</b> (${escapeHtml(shop)}): do'kon narxni o'zgartirdi.\n${formatPrice(before)} → <b>${formatPrice(p.price)} so'm</b>`;
+export function priceChangedText(p: Priced & { name: string }, before: Priced, shop: string) {
+  return `💰 <b>${escapeHtml(p.name)}</b> (${escapeHtml(shop)}): do'kon narxni o'zgartirdi.\n${priceText(before)} → <b>${priceText(p)}</b>`;
+}
+
+// Yangi narxni o'zimiz hisoblay olmadik: telefonda eski narx turibdi
+export function priceUnclearText(p: Priced & { name: string }, sent: Money, shop: string) {
+  const given = unclearPrice({ price: sent.value, currency: sent.currency }) ? `${formatPrice(sent.value)} (so'mmi yoki dollarmi, noaniq)` : formatMoney(sent);
+  return [
+    `⚠️ <b>${escapeHtml(p.name)}</b> (${escapeHtml(shop)}): do'kon yangi narx yubordi: <b>${given}</b>.`,
+    `Mini App'da eski narx turibdi: ${priceText(p)}. Kerak bo'lsa, uni o'zingiz o'zgartiring.`,
+  ].join("\n");
 }

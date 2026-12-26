@@ -13,13 +13,15 @@ import { formatPrice, conditionLabels } from "../src/lib/format";
 import { buildCaption, channelButtons, escapeHtml, miniAppLink, type AdFields } from "../src/lib/channel-post";
 import { getContactUsername, CONTACT_KEY } from "../src/lib/contact";
 import { getInstallmentTerms } from "../src/lib/installments";
-import { changePrice } from "../src/lib/pricing";
+import { formatMoney, moneyChoices, ownMoney, parseMoney, parseRate, priceText, usdToSom, type Money } from "../src/lib/money";
+import { changePrice, NO_DISCOUNT } from "../src/lib/pricing";
+import { getUsdRate, priceColumns, setUsdRate } from "../src/lib/usd";
 import { searchProductIds } from "../src/lib/search";
 import { recordSale } from "../src/lib/sales";
 import { DraftStore, ORDER, type Draft, type Restored, type Step } from "./drafts";
-import { guessBrand, imageIdFromUrl, parsePrice, parseUsername } from "../src/lib/text";
-import { pendingListingText, pendingListingButtons, finalPrice } from "../src/lib/external-listing-view";
-import { lockExternalPhone, onSale } from "../src/lib/external-listings";
+import { guessBrand, imageIdFromUrl, parseUsername } from "../src/lib/text";
+import { pendingListingText, pendingListingButtons, finalPrice, shopMoney } from "../src/lib/external-listing-view";
+import { lockExternalPhone, onSale, unclearPrice } from "../src/lib/external-listings";
 import { EXTERNAL_SHOPS, shopName } from "../src/lib/external-shops";
 import { buildNewBotPrompt } from "../src/lib/new-bot-prompt";
 
@@ -145,10 +147,16 @@ const drafts = new DraftStore(db);
 
 // Matn kutilayotgan boshqa so'rovlar (aloqa username, joylangan telefon narxi va tavsifi,
 // yoki "telefon savdo botlari" oilasidan kelgan e'lonni qo'lda narx bilan tasdiqlash)
+type PriceTarget =
+  | { kind: "draft" }
+  | { kind: "productPrice"; productId: string }
+  | { kind: "externalPrice"; listingId: string; shop: Money }; // shop: admin ko'rgan do'kon narxi
 type PromptBody =
   | { kind: "contactUsername" }
-  | { kind: "productPrice" | "productDescription"; productId: string }
-  | { kind: "externalPrice"; listingId: string; shopPrice: number } // shopPrice: admin ko'rgan do'kon narxi
+  | Exclude<PriceTarget, { kind: "draft" }>
+  | { kind: "productDescription"; productId: string }
+  | { kind: "priceCurrency"; target: PriceTarget; value: number } // "350" yozildi: so'mmi yoki dollarmi?
+  | { kind: "usdRate"; pending?: { target: PriceTarget; money: Money } } // pending: narx dollarda yozildi, lekin kurs hali yo'q edi
   | { kind: "newBotFolder" }
   | { kind: "newBotToken"; folder: string }
   | { kind: "newBotAdmin"; folder: string; token: string };
@@ -167,6 +175,12 @@ function getPrompt(uid: number) {
     return undefined;
   }
   return p;
+}
+
+function promptProductId(p: PromptBody | undefined) {
+  if (!p) return undefined;
+  const target = p.kind === "priceCurrency" ? p.target : p.kind === "usdRate" ? p.pending?.target : p;
+  return target && "productId" in target ? target.productId : undefined;
 }
 
 // Menyu tugmasi yoki buyruq bosilsa, kutilayotgan javob (nom, username, narx, tavsif) bekor bo'ladi:
@@ -220,6 +234,7 @@ function draftFields(d: Draft): AdFields {
   return {
     name: d.name ?? "",
     price: d.price ?? 0,
+    priceUsd: d.priceUsd,
     storage: d.storage,
     color: d.color,
     condition: d.condition ?? "NEW",
@@ -256,7 +271,7 @@ async function ask(ctx: MyContext, d: Draft) {
       return ctx.reply("🏷 Brendini tanlang yoki yozing:", { reply_markup: new InlineKeyboard(rows) });
     }
     case "price":
-      return ctx.reply("💰 Narxini so'mda yozing.\nMasalan: <i>12 500 000</i> yoki <i>12,5 mln</i>", {
+      return ctx.reply("💰 Narxini yozing, so'mda yoki dollarda.\nMasalan: <i>12 500 000</i>, <i>12,5 mln</i> yoki <i>350$</i>", {
         parse_mode: "HTML",
       });
     case "storage":
@@ -291,6 +306,9 @@ async function ask(ctx: MyContext, d: Draft) {
 
 async function showPreview(ctx: MyContext, d: Draft) {
   const self = await ensureSelf(ctx);
+  // Narx yozilgandan keyin kurs o'zgargan bo'lishi mumkin
+  const rate = d.priceUsd ? await getUsdRate(db) : null;
+  if (d.priceUsd && rate) d.price = usdToSom(d.priceUsd, rate);
   const caption = buildCaption(draftFields(d), {
     sellerUsername: await contactFor(self),
     appUrl: appLink(),
@@ -340,8 +358,9 @@ async function retryTakenSlug<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-async function createProduct(d: SlugFields, data: Omit<Prisma.ProductUncheckedCreateInput, "slug">, client: Prisma.TransactionClient = db) {
-  return client.product.create({ data: { ...data, slug: await uniqueSlug(d, client) }, include: { seller: true } });
+async function createProduct(d: SlugFields, data: Omit<Prisma.ProductUncheckedCreateInput, "slug" | "price">, money: Money, client: Prisma.TransactionClient) {
+  const price = await priceColumns(client, money);
+  return client.product.create({ data: { ...data, ...price, slug: await uniqueSlug(d, client) }, include: { seller: true } });
 }
 
 // ---------- "Telefon savdo botlari" oilasidan kelgan e'lonlar (API orqali) ----------
@@ -392,12 +411,12 @@ async function updateNotifiedAdmins(notifiedMessages: unknown, text: string) {
 // Tasdiqlangan deb belgilash va Product yaratish bitta tranzaksiyada: biri bajarilmasa, ikkalasi ham bekor bo'ladi va
 // e'lon navbatda qoladi. `reviewed`: boshqa admin ko'rib chiqqan, `onSale`: shu telefon allaqachon sotuvda,
 // `priceChanged`: admin tugmani bosguncha do'kon narxni o'zgartirgan.
-async function approveListing(ctx: MyContext, listing: ExternalListing, price: number): Promise<ProductWithSeller | "reviewed" | "onSale" | "priceChanged"> {
+async function approveListing(ctx: MyContext, listing: ExternalListing, money: Money): Promise<ProductWithSeller | "reviewed" | "onSale" | "priceChanged"> {
   return retryTakenSlug(() =>
     db.$transaction(async (tx) => {
       await lockExternalPhone(tx, listing);
-      const now = await tx.externalListing.findUnique({ where: { id: listing.id }, select: { price: true, status: true } });
-      if (now?.status === "pending" && now.price !== listing.price) return "priceChanged" as const;
+      const now = await tx.externalListing.findUnique({ where: { id: listing.id }, select: { price: true, currency: true, status: true } });
+      if (now?.status === "pending" && (now.price !== listing.price || now.currency !== listing.currency)) return "priceChanged" as const;
       const review = { reviewedBy: BigInt(ctx.from!.id), reviewedAt: new Date() };
       const claim = await tx.externalListing.updateMany({ where: { id: listing.id, status: "pending" }, data: { status: "approved", ...review } });
       if (claim.count === 0) return "reviewed" as const;
@@ -413,7 +432,6 @@ async function approveListing(ctx: MyContext, listing: ExternalListing, price: n
           sellerId: seller.telegramId,
           name: listing.name,
           brand: listing.brand,
-          price,
           storage: listing.storage,
           ram: listing.ram,
           color: listing.color,
@@ -429,9 +447,12 @@ async function approveListing(ctx: MyContext, listing: ExternalListing, price: n
           externalShopId: listing.shopId,
           externalPhoneId: listing.externalPhoneId,
         },
+        money,
         tx,
       );
-      await tx.externalListing.update({ where: { id: listing.id }, data: { productId: product.id } });
+      // Admin noaniq narxni dollar deb aniqladi: do'kon keyin yuboradigan narxlar ham shunday tushuniladi
+      const currency = unclearPrice(listing) && money.currency === "USD" ? "USD" : listing.currency;
+      await tx.externalListing.update({ where: { id: listing.id }, data: { productId: product.id, currency } });
       return product;
     }),
   );
@@ -460,10 +481,10 @@ async function announceExternal(product: ProductWithSeller, imageIds: string[]) 
 }
 
 // Tasdiqlash tugmasi va narx kiritilgandan keyingi umumiy qism
-async function finishApproval(ctx: MyContext, listing: ExternalListing, price: number) {
+async function finishApproval(ctx: MyContext, listing: ExternalListing, money: Money) {
   let product: Awaited<ReturnType<typeof approveListing>>;
   try {
-    product = await approveListing(ctx, listing, price);
+    product = await approveListing(ctx, listing, money);
   } catch (e) {
     console.error("Tashqi e'lonni tasdiqlashda xato:", e);
     await ctx.reply(`⚠️ <b>${escapeHtml(listing.name)}</b> joylanmadi: bazada xato. E'lon navbatda qoldi, qayta urinib ko'ring.`, {
@@ -486,7 +507,7 @@ async function finishApproval(ctx: MyContext, listing: ExternalListing, price: n
   const channelNote = await announceExternal(product, listing.imageIds);
   await updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "approved", ctx.from!.first_name));
   return ctx.reply(
-    [`✅ <b>${escapeHtml(product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi, narxi: ${formatPrice(price)} so'm.`, escapeHtml(channelNote)].join("\n"),
+    [`✅ <b>${escapeHtml(product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi, narxi: ${priceText(product)}.`, escapeHtml(channelNote)].join("\n"),
     { parse_mode: "HTML" },
   );
 }
@@ -611,12 +632,11 @@ const CHANNEL_NOTES = {
 };
 
 // Joylangan telefonni o'zgartirib, Mini App va kanal e'lonini yangilaydi
-async function updateProduct(ctx: MyContext, id: string, data: { price?: number; description?: string }) {
-  const { price, ...rest } = data;
+async function updateProduct(ctx: MyContext, id: string, data: { money: Money } | { description: string }) {
   const p =
-    price !== undefined
-      ? await db.$transaction((tx) => changePrice(tx, id, price))
-      : await db.product.update({ where: { id }, data: rest, include: { seller: true } });
+    "money" in data
+      ? await db.$transaction((tx) => changePrice(tx, id, data.money))
+      : await db.product.update({ where: { id }, data, include: { seller: true } });
   await refreshApp();
   const channel = await updateChannelPost(p, p.stock === 0);
   const { text, kb } = productCard(p);
@@ -630,11 +650,11 @@ async function updateProduct(ctx: MyContext, id: string, data: { price?: number;
 const CHANNEL_EDIT_GAP_MS = 3000; // Telegram kanalda daqiqasiga taxminan 20 ta amalga ruxsat beradi
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Aloqa username'i o'zgarganda sotuvdagi telefonlarning kanal e'lonlarini ham yangilaydi (fonda, sekin)
-async function refreshChannelPosts() {
+// Aloqa username'i yoki kurs o'zgarganda sotuvdagi telefonlarning kanal e'lonlarini ham yangilaydi (fonda, sekin)
+async function refreshChannelPosts(only: Prisma.ProductWhereInput = {}) {
   if (!CHANNEL_ID) return;
   const rows = await db.product.findMany({
-    where: { stock: { gt: 0 }, telegramMessageIds: { isEmpty: false } },
+    where: { ...only, stock: { gt: 0 }, telegramMessageIds: { isEmpty: false } },
     select: { id: true },
   });
   for (const [i, { id }] of rows.entries()) {
@@ -642,6 +662,31 @@ async function refreshChannelPosts() {
     // Kutish paytida sotilgan yoki o'zgargan bo'lishi mumkin: har safar yangisini o'qiymiz
     const p = await db.product.findUnique({ where: { id }, include: { seller: true } });
     if (p) await updateChannelPost(p, p.stock === 0);
+  }
+}
+
+const RATE_IN_CHANNEL_KEY = "usdRateInChannel"; // kanaldagi e'lonlar qaysi kurs bilan yozilgan
+const RATE_CHECK_MS = 60_000;
+let syncingRate = false;
+
+// Kurs botda ham, admin panelda ham o'zgaradi. Dollarli telefonlarning kanal e'lonlarini doim bot yangilaydi:
+// ish yarmida to'xtab qolsa, keyingi tekshiruvda yoki bot qayta ishga tushganda davom etadi
+async function syncChannelRate() {
+  if (!CHANNEL_ID || syncingRate) return;
+  syncingRate = true;
+  try {
+    for (;;) {
+      const rate = await getUsdRate(db);
+      const done = await db.setting.findUnique({ where: { key: RATE_IN_CHANNEL_KEY } });
+      if (!rate || done?.value === String(rate)) return;
+      await refreshChannelPosts({ priceUsd: { not: null } });
+      const value = String(rate);
+      await db.setting.upsert({ where: { key: RATE_IN_CHANNEL_KEY }, update: { value }, create: { key: RATE_IN_CHANNEL_KEY, value } });
+    }
+  } catch (e) {
+    console.error("Kanal e'lonlarida kursni yangilab bo'lmadi:", e instanceof Error ? e.message : e);
+  } finally {
+    syncingRate = false;
   }
 }
 
@@ -672,7 +717,6 @@ async function publish(ctx: MyContext, d: Draft) {
         sellerId: seller.telegramId,
         name: d.name!,
         brand: d.brand!,
-        price: d.price!,
         storage: d.storage ?? null,
         color: d.color ?? null,
         condition: d.condition ?? "NEW",
@@ -681,7 +725,8 @@ async function publish(ctx: MyContext, d: Draft) {
         stock: 1,
         images: imageIds.map((id) => `/api/images/${id}`),
       };
-      product = await retryTakenSlug(() => createProduct(d, data));
+      const money = ownMoney({ price: d.price!, priceUsd: d.priceUsd });
+      product = await retryTakenSlug(() => db.$transaction((tx) => createProduct(d, data, money, tx)));
     } catch (e) {
       // Yarim yuklangan rasmlar bazada qolib ketmasin
       if (imageIds.length) await db.image.deleteMany({ where: { id: { in: imageIds } } }).catch(() => {});
@@ -727,7 +772,8 @@ async function publish(ctx: MyContext, d: Draft) {
 
 // ---------- Ro'yxat va boshqaruv (sotildi / o'chirish) ----------
 
-function shortPrice(n: number) {
+function shortPrice({ price: n, priceUsd }: Product) {
+  if (priceUsd) return `${formatPrice(priceUsd)} $`;
   return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0).replace(".", ",")} mln` : formatPrice(n);
 }
 
@@ -749,7 +795,7 @@ async function showList(ctx: MyContext, query?: string) {
   const kb = new InlineKeyboard(
     products.map((p) => {
       const mark = !p.active ? "🚫" : p.stock > 0 ? "🟢" : "❌";
-      const label = `${mark} ${p.name} ${p.storage ?? ""} · ${shortPrice(p.price)}`.replace(/\s+/g, " ");
+      const label = `${mark} ${p.name} ${p.storage ?? ""} · ${shortPrice(p)}`.replace(/\s+/g, " ");
       return [InlineKeyboard.text(label, `p:${p.id}`)];
     }),
   );
@@ -765,7 +811,7 @@ function productCard(p: ProductWithSeller) {
   const lines = [
     `<b>${escapeHtml(p.name)}</b>`,
     [p.storage, p.color, conditionLabels[p.condition]].filter(Boolean).map((s) => escapeHtml(s!)).join(" · "),
-    `💰 ${formatPrice(p.price)} so'm${discount ? ` (chegirma, avval ${formatPrice(p.oldPrice!)})` : ""}`,
+    `💰 ${priceText(p)}${discount ? ` (chegirma, avval ${p.oldPriceUsd ? `${formatPrice(p.oldPriceUsd)} $` : formatPrice(p.oldPrice!)})` : ""}`,
     p.externalShopId === null ? null : `🏪 Do'kon: ${escapeHtml(p.seller.name || shopName(p.externalShopId))}`,
     state,
     p.installment ? "💳 Bo'lib to'lash bor" : "💳 Bo'lib to'lash yo'q",
@@ -805,17 +851,20 @@ async function loadProduct(ctx: MyContext, id: string) {
 
 async function showAdminPanel(ctx: MyContext, edit = false) {
   const on = await globalChannelOn();
-  const contact = await getContactUsername(db);
+  const [contact, rate] = await Promise.all([getContactUsername(db), getUsdRate(db)]);
   const kb = new InlineKeyboard()
     .text(on ? "⛔ Kanalga e'lonni o'chirish" : "✅ Kanalga e'lonni yoqish", "ad:ch")
     .row()
-    .text("✏️ Aloqa username'ini o'zgartirish", "ad:un");
+    .text("✏️ Aloqa username'ini o'zgartirish", "ad:un")
+    .row()
+    .text(rate ? "💵 Dollar kursini o'zgartirish" : "💵 Dollar kursini kiritish", "ad:rate");
   const text = [
     "⚙️ <b>Boshqaruv</b>",
     `📣 Kanalga e'lon: ${CHANNEL_ID ? (on ? "✅ yoqilgan" : "⛔ o'chirilgan") : "kanal sozlanmagan (TELEGRAM_CHANNEL_ID)"}`,
     contact
       ? `✉️ Aloqa: xaridorlar @${escapeHtml(contact)} ga yozadi`
       : "⚠️ Aloqa username'i kiritilmagan: «Sotuvchiga yozish» tugmasi chiqmaydi. «Aloqa username'ini o'zgartirish» ni bosing.",
+    `💵 Dollar kursi: ${rate ? `1 $ = ${formatPrice(rate)} so'm` : "kiritilmagan"}`,
   ].join("\n");
   if (edit) await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => {});
   else await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
@@ -828,6 +877,78 @@ async function promptContactUsername(ctx: MyContext) {
     parse_mode: "HTML",
     reply_markup: new InlineKeyboard().text(CANCEL, "pr:cancel"),
   });
+}
+
+// ---------- Narx va dollar kursi ----------
+
+const PRICE_HINT = "Narxni tushunmadim. Masalan: 12 500 000, 12,5 mln yoki 350$";
+const cancelPrompt = () => new InlineKeyboard().text(CANCEL, "pr:cancel");
+
+// Yozilgan narxni tushunadi. Valyutasi noaniq bo'lsa (350, 1200), avval so'raydi
+async function takePrice(ctx: MyContext, target: PriceTarget, text: string) {
+  const money = parseMoney(text);
+  if (!money) return ctx.reply(PRICE_HINT);
+  if (!("unclear" in money)) return applyPrice(ctx, target, money);
+  const kb = new InlineKeyboard();
+  for (const m of moneyChoices(money.unclear)) kb.text(formatMoney(m), `cur:${m.currency}:${money.unclear}`);
+  setPrompt(ctx.from!.id, { kind: "priceCurrency", target, value: money.unclear });
+  return ctx.reply(`🤔 <b>${formatPrice(money.unclear)}</b>: bu so'mmi yoki dollarmi? Tanlang yoki narxni qaytadan yozing.`, {
+    parse_mode: "HTML",
+    reply_markup: kb,
+  });
+}
+
+async function applyPrice(ctx: MyContext, target: PriceTarget, money: Money) {
+  const uid = ctx.from!.id;
+  const rate = money.currency === "USD" ? await getUsdRate(db) : null;
+  if (money.currency === "USD" && !rate) return promptRate(ctx, { target, money });
+  prompts.delete(uid);
+
+  if (target.kind === "draft") {
+    const d = drafts.get(uid);
+    if (!d || d.step !== "price") return ctx.reply("Bu savol eskirgan.");
+    d.price = rate ? usdToSom(money.value, rate) : money.value;
+    d.priceUsd = rate ? money.value : null;
+    advance(d);
+    return ask(ctx, d);
+  }
+  if (target.kind === "productPrice") {
+    if (!(await loadProduct(ctx, target.productId))) return ctx.reply("Bu telefon topilmadi yoki sizga tegishli emas.");
+    return updateProduct(ctx, target.productId, { money });
+  }
+  const listing = await db.externalListing.findUnique({ where: { id: target.listingId } });
+  if (!listing || listing.status !== "pending") return ctx.reply("Bu e'lon endi mavjud emas yoki allaqachon ko'rib chiqilgan.");
+  return finishApproval(ctx, { ...listing, price: target.shop.value, currency: target.shop.currency }, money);
+}
+
+async function promptRate(ctx: MyContext, pending?: { target: PriceTarget; money: Money }) {
+  const rate = await getUsdRate(db);
+  setPrompt(ctx.from!.id, { kind: "usdRate", pending });
+  const now = pending
+    ? "💵 Dollar kursi hali kiritilmagan. Avval kursni yozing, keyin narxni o'zim qo'yaman."
+    : rate
+      ? `💵 Hozirgi kurs: 1 $ = ${formatPrice(rate)} so'm. Yangi kursni yozing.`
+      : "💵 1 dollar necha so'm? Kursni yozing.";
+  await ctx.reply(`${now}\nMasalan: <i>12 100</i>`, { parse_mode: "HTML", reply_markup: cancelPrompt() });
+}
+
+async function takeRate(ctx: MyContext, text: string, pending?: { target: PriceTarget; money: Money }) {
+  const rate = parseRate(text);
+  if (!rate) return ctx.reply("Kursni tushunmadim. 1 dollar necha so'm ekanini yozing, masalan: 12 100");
+  prompts.delete(ctx.from!.id);
+  const before = await getUsdRate(db);
+  const count = await setUsdRate(db, rate);
+  await refreshApp();
+  void syncChannelRate();
+  await ctx.reply(
+    [
+      `✅ Kurs saqlandi: 1 $ = ${formatPrice(rate)} so'm${before && before !== rate ? ` (avval ${formatPrice(before)})` : ""}.`,
+      count ? `Dollarda qo'yilgan ${count} ta telefonning so'mdagi narxi yangilandi. Kanaldagi e'lonlar birin-ketin yangilanadi.` : null,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+  if (pending) return applyPrice(ctx, pending.target, pending.money);
 }
 
 // ---------- Bot ----------
@@ -843,7 +964,7 @@ function orderKeys(ctx: Context) {
   const prompt = prompts.get(uid);
   const productIds = [
     PRODUCT_BUTTON.exec(ctx.callbackQuery?.data ?? "")?.[1],
-    prompt && "productId" in prompt ? prompt.productId : undefined,
+    promptProductId(prompt),
     drafts.get(uid)?.productId,
   ];
   return [`u:${uid}`, ...new Set(productIds.filter((id) => !!id).map((id) => `p:${id}`))];
@@ -869,6 +990,7 @@ function helpFor(a: Actor) {
     "📋 <b>Ro'yxat</b> yoki /royxat: narx va tavsifni o'zgartirish, sotildi deb belgilash yoki o'chirish",
     "⚙️ <b>Boshqaruv</b>: joriy holatni ko'rish",
     "📣 <b>Kanalga e'lon</b>: yoqish/o'chirish",
+    "💵 /kurs: dollar kursini o'zgartirish",
     "✉️ <b>Aloqa</b>: xaridorlar yozadigan username'ni o'zgartirish",
     "🔎 Telefon nomini yozsangiz, qidirib beraman",
     "🛍 <b>Mini App</b>: xaridorlar ko'radigan ro'yxat va Admin bo'limi",
@@ -931,6 +1053,7 @@ bot.command("yangi", startDraft);
 bot.hears(MENU.add, startDraft);
 bot.command("royxat", (ctx) => showList(ctx, ctx.match.trim() || undefined));
 bot.hears(MENU.list, (ctx) => showList(ctx));
+bot.command("kurs", (ctx) => (ctx.match.trim() ? takeRate(ctx, ctx.match) : promptRate(ctx)));
 bot.hears(MENU.help, sendStart);
 bot.hears(MENU.app, async (ctx) => {
   if (!miniAppHttps) return;
@@ -1012,6 +1135,22 @@ bot.callbackQuery("ad:un", async (ctx) => {
   if (ctx.actor.kind !== "super") return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
   await ctx.answerCallbackQuery();
   await promptContactUsername(ctx);
+});
+
+bot.callbackQuery("ad:rate", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await promptRate(ctx);
+});
+
+// "350" yozilgandan keyingi savol: tanlangan valyuta bilan davom etamiz
+bot.callbackQuery(/^cur:(USD|UZS):(\d+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await ctx.editMessageReplyMarkup().catch(() => {});
+  const prompt = getPrompt(ctx.from.id);
+  const value = Number(ctx.match[2]);
+  const money = moneyChoices(value).find((m) => m.currency === ctx.match[1]);
+  if (prompt?.kind !== "priceCurrency" || prompt.value !== value || !money) return ctx.reply("Bu savol eskirgan. Narxni qaytadan yozing.");
+  await applyPrice(ctx, prompt.target, money);
 });
 
 // Fayl ko'rinishidagi rasmni kanalga rasm qilib qayta yuborib bo'lmaydi: oddiy rasm qilib yuborishni so'raymiz
@@ -1152,18 +1291,15 @@ bot.on("message:text", async (ctx) => {
   const uid = ctx.from.id;
 
   const prompt = getPrompt(uid);
+  if (prompt?.kind === "usdRate") return takeRate(ctx, text, prompt.pending);
+  if (prompt?.kind === "priceCurrency") return takePrice(ctx, prompt.target, text);
   if (prompt && "productId" in prompt) {
     const p = await loadProduct(ctx, prompt.productId);
     if (!p) {
       prompts.delete(uid);
       return ctx.reply("Bu telefon topilmadi yoki sizga tegishli emas.");
     }
-    if (prompt.kind === "productPrice") {
-      const price = parsePrice(text);
-      if (!price) return ctx.reply("Narxni tushunmadim. Masalan: 12 500 000 yoki 12,5 mln");
-      prompts.delete(uid);
-      return updateProduct(ctx, p.id, { price });
-    }
+    if (prompt.kind === "productPrice") return takePrice(ctx, { kind: prompt.kind, productId: p.id }, text);
     if (text.length > 3000) return ctx.reply("Tavsif 3000 belgidan oshmasin.");
     prompts.delete(uid);
     return updateProduct(ctx, p.id, { description: text });
@@ -1174,10 +1310,7 @@ bot.on("message:text", async (ctx) => {
       prompts.delete(uid);
       return ctx.reply("Bu e'lon endi mavjud emas yoki allaqachon ko'rib chiqilgan.");
     }
-    const price = parsePrice(text);
-    if (!price) return ctx.reply("Narxni tushunmadim. Masalan: 8 530 000");
-    prompts.delete(uid);
-    return finishApproval(ctx, { ...listing, price: prompt.shopPrice }, price);
+    return takePrice(ctx, { kind: prompt.kind, listingId: prompt.listingId, shop: prompt.shop }, text);
   }
   if (prompt && prompt.kind === "newBotFolder") {
     const folder = text.trim();
@@ -1240,12 +1373,8 @@ bot.on("message:text", async (ctx) => {
       if (text.length > 40) return ctx.reply("Brend nomi juda uzun.");
       d.brand = text;
       break;
-    case "price": {
-      const price = parsePrice(text);
-      if (!price) return ctx.reply("Narxni tushunmadim. Masalan: 12 500 000 yoki 12,5 mln");
-      d.price = price;
-      break;
-    }
+    case "price":
+      return takePrice(ctx, { kind: "draft" }, text);
     case "storage":
       if (text.length > 40) return ctx.reply("Juda uzun. Masalan: 256 GB");
       d.storage = text;
@@ -1286,7 +1415,7 @@ bot.callbackQuery(/^ed:(price|desc|clear):(.+)$/, async (ctx) => {
   if (ctx.match[1] === "price") {
     setPrompt(ctx.from.id, { kind: "productPrice", productId: p.id });
     return ctx.reply(
-      `💰 <b>${escapeHtml(p.name)}</b>, hozirgi narxi: ${formatPrice(p.price)} so'm.\nYangi narxni yozing (masalan <i>12,5 mln</i>).`,
+      `💰 <b>${escapeHtml(p.name)}</b>, hozirgi narxi: ${priceText(p)}.\nYangi narxni yozing (masalan <i>12,5 mln</i> yoki <i>350$</i>).`,
       { parse_mode: "HTML", reply_markup: new InlineKeyboard().text(CANCEL, "pr:cancel") },
     );
   }
@@ -1353,14 +1482,26 @@ bot.callbackQuery(/^ext:(approve|reject):(.+)$/, async (ctx) => {
     return updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "rejected", by));
   }
 
-  if (listing.markupMode === "manual") {
-    setPrompt(ctx.from.id, { kind: "externalPrice", listingId: id, shopPrice: listing.price });
-    return ctx.reply(
-      `💰 Yakuniy narxni (markazda chiqadigan) kiriting.\nDo'kondagi narxi: ${formatPrice(listing.price)} so'm.\nMasalan: ${formatPrice(listing.price + 30_000)}`,
-    );
+  const shop = shopMoney(listing);
+  const money = finalPrice(listing);
+  if (!money) {
+    await ctx.answerCallbackQuery();
+    setPrompt(ctx.from.id, { kind: "externalPrice", listingId: id, shop });
+    const lines = ["💰 Yakuniy narxni (markazda chiqadigan) kiriting."];
+    if (unclearPrice(listing)) {
+      lines.push(`Do'kon narxni «${formatPrice(listing.price)}» deb yuborgan, valyutasi noaniq.`, "Valyutasi bilan yozing, masalan: 350$ yoki 4,5 mln");
+    } else {
+      const example = shop.currency === "USD" ? shop.value + 10 : shop.value + 30_000;
+      lines.push(`Do'kondagi narxi: ${formatMoney(shop)}.`, `Masalan: ${formatMoney({ ...shop, value: example })}`);
+    }
+    return ctx.reply(lines.join("\n"));
+  }
+  if (money.currency === "USD" && !(await getUsdRate(db))) {
+    await ctx.answerCallbackQuery();
+    return promptRate(ctx, { target: { kind: "externalPrice", listingId: id, shop }, money });
   }
   await ctx.answerCallbackQuery({ text: "Joylanmoqda…" });
-  await finishApproval(ctx, listing, finalPrice(listing)!);
+  await finishApproval(ctx, listing, money);
 });
 
 bot.callbackQuery(/^inst:(on|off):(.+)$/, async (ctx) => {
@@ -1381,7 +1522,7 @@ bot.callbackQuery(/^inst:(on|off):(.+)$/, async (ctx) => {
 bot.callbackQuery(/^disc:off:(.+)$/, async (ctx) => {
   const existing = await loadProduct(ctx, ctx.match[1]);
   if (!existing) return ctx.answerCallbackQuery({ text: "Topilmadi yoki ruxsat yo'q" });
-  const p = await db.product.update({ where: { id: existing.id }, data: { oldPrice: null }, include: { seller: true } });
+  const p = await db.product.update({ where: { id: existing.id }, data: NO_DISCOUNT, include: { seller: true } });
   await ctx.answerCallbackQuery({ text: "Chegirma olib tashlandi" });
   await refreshApp();
   await editCard(ctx, p, "✅ Mini App'da yangilandi.");
@@ -1462,6 +1603,7 @@ async function main() {
       { command: "start", description: "Boshlash" },
       { command: "yangi", description: "Yangi telefon qo'shish" },
       { command: "royxat", description: "Telefonlar ro'yxati (tahrirlash / sotildi / o'chirish)" },
+      { command: "kurs", description: "Dollar kursini o'zgartirish" },
       { command: "bekor", description: "Joriy ishni bekor qilish" },
     ],
     { scope: { type: "all_private_chats" } },
@@ -1487,6 +1629,8 @@ async function main() {
   const runner = run(bot, { runner: { fetch: { allowed_updates: ["message", "callback_query"] } } });
   handleStop(runner);
   console.log(`Bot ishga tushdi: @${botUsername}. Superadminlar: ${[...SUPERADMIN_IDS].join(", ")}`);
+  void syncChannelRate();
+  setInterval(() => void syncChannelRate(), RATE_CHECK_MS);
   await runner.task();
 }
 
