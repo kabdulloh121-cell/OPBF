@@ -13,6 +13,8 @@ import { formatPrice, conditionLabels } from "../src/lib/format";
 import { buildCaption, channelButtons, escapeHtml, miniAppLink, type AdFields } from "../src/lib/channel-post";
 import { getContactUsername, CONTACT_KEY } from "../src/lib/contact";
 import { getInstallmentTerms } from "../src/lib/installments";
+import { changePrice } from "../src/lib/pricing";
+import { searchProductIds } from "../src/lib/search";
 import { recordSale } from "../src/lib/sales";
 import { DraftStore, ORDER, type Draft, type Restored, type Step } from "./drafts";
 import { guessBrand, imageIdFromUrl, parsePrice, parseUsername } from "../src/lib/text";
@@ -146,7 +148,7 @@ const drafts = new DraftStore(db);
 type PromptBody =
   | { kind: "contactUsername" }
   | { kind: "productPrice" | "productDescription"; productId: string }
-  | { kind: "externalPrice"; listingId: string }
+  | { kind: "externalPrice"; listingId: string; shopPrice: number } // shopPrice: admin ko'rgan do'kon narxi
   | { kind: "newBotFolder" }
   | { kind: "newBotToken"; folder: string }
   | { kind: "newBotAdmin"; folder: string; token: string };
@@ -388,11 +390,14 @@ async function updateNotifiedAdmins(notifiedMessages: unknown, text: string) {
 }
 
 // Tasdiqlangan deb belgilash va Product yaratish bitta tranzaksiyada: biri bajarilmasa, ikkalasi ham bekor bo'ladi va
-// e'lon navbatda qoladi. `reviewed`: boshqa admin ko'rib chiqqan, `onSale`: shu telefon allaqachon sotuvda.
-async function approveListing(ctx: MyContext, listing: ExternalListing, price: number): Promise<ProductWithSeller | "reviewed" | "onSale"> {
+// e'lon navbatda qoladi. `reviewed`: boshqa admin ko'rib chiqqan, `onSale`: shu telefon allaqachon sotuvda,
+// `priceChanged`: admin tugmani bosguncha do'kon narxni o'zgartirgan.
+async function approveListing(ctx: MyContext, listing: ExternalListing, price: number): Promise<ProductWithSeller | "reviewed" | "onSale" | "priceChanged"> {
   return retryTakenSlug(() =>
     db.$transaction(async (tx) => {
       await lockExternalPhone(tx, listing);
+      const now = await tx.externalListing.findUnique({ where: { id: listing.id }, select: { price: true, status: true } });
+      if (now?.status === "pending" && now.price !== listing.price) return "priceChanged" as const;
       const review = { reviewedBy: BigInt(ctx.from!.id), reviewedAt: new Date() };
       const claim = await tx.externalListing.updateMany({ where: { id: listing.id, status: "pending" }, data: { status: "approved", ...review } });
       if (claim.count === 0) return "reviewed" as const;
@@ -468,6 +473,11 @@ async function finishApproval(ctx: MyContext, listing: ExternalListing, price: n
     return;
   }
   if (product === "reviewed") return ctx.reply("Bu e'lon allaqachon ko'rib chiqilgan yoki bekor qilingan.");
+  if (product === "priceChanged") {
+    return ctx.reply("Do'kon narxni hozirgina o'zgartirdi. Yangi narxni ko'rib, qayta tasdiqlang.", {
+      reply_markup: new InlineKeyboard().text("🔁 Davom etish", `ext:approve:${listing.id}`),
+    });
+  }
   if (product === "onSale") {
     await updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "duplicate"));
     return ctx.reply(`ℹ️ <b>${escapeHtml(listing.name)}</b> allaqachon sotuvda, takror e'lon yopildi.`, { parse_mode: "HTML" });
@@ -602,7 +612,11 @@ const CHANNEL_NOTES = {
 
 // Joylangan telefonni o'zgartirib, Mini App va kanal e'lonini yangilaydi
 async function updateProduct(ctx: MyContext, id: string, data: { price?: number; description?: string }) {
-  const p = await db.product.update({ where: { id }, data, include: { seller: true } });
+  const { price, ...rest } = data;
+  const p =
+    price !== undefined
+      ? await db.$transaction((tx) => changePrice(tx, id, price))
+      : await db.product.update({ where: { id }, data: rest, include: { seller: true } });
   await refreshApp();
   const channel = await updateChannelPost(p, p.stock === 0);
   const { text, kb } = productCard(p);
@@ -720,10 +734,9 @@ function shortPrice(n: number) {
 async function showList(ctx: MyContext, query?: string) {
   const a = ctx.actor;
   if (!isStaff(a)) return;
+  const ids = query ? await searchProductIds(db, query) : null;
   const products = await db.product.findMany({
-    where: {
-      ...(query ? { name: { contains: query, mode: "insensitive" as const } } : {}),
-    },
+    where: ids ? { id: { in: ids } } : {},
     include: { seller: true },
     orderBy: { createdAt: "desc" },
     take: 20,
@@ -747,15 +760,17 @@ async function showList(ctx: MyContext, query?: string) {
 }
 
 function productCard(p: ProductWithSeller) {
+  const discount = p.oldPrice !== null && p.oldPrice > p.price;
   const state = !p.active ? "🚫 Mini App'da yashirin" : p.stock > 0 ? `🟢 Sotuvda (${p.stock} dona)` : "❌ Sotilgan";
   const lines = [
     `<b>${escapeHtml(p.name)}</b>`,
     [p.storage, p.color, conditionLabels[p.condition]].filter(Boolean).map((s) => escapeHtml(s!)).join(" · "),
-    `💰 ${formatPrice(p.price)} so'm`,
+    `💰 ${formatPrice(p.price)} so'm${discount ? ` (chegirma, avval ${formatPrice(p.oldPrice!)})` : ""}`,
+    p.externalShopId === null ? null : `🏪 Do'kon: ${escapeHtml(p.seller.name || shopName(p.externalShopId))}`,
     state,
     p.installment ? "💳 Bo'lib to'lash bor" : "💳 Bo'lib to'lash yo'q",
     p.telegramMessageIds.length ? "📣 Kanalda e'lon bor" : "📣 Kanalda e'lon yo'q",
-  ];
+  ].filter((l) => l !== null);
   const link = productLink(p.slug);
   if (link) lines.push(`📲 ${escapeHtml(link)}`);
   const kb = new InlineKeyboard();
@@ -764,6 +779,7 @@ function productCard(p: ProductWithSeller) {
   kb.text("🗑 O'chirish", `del:${p.id}`);
   kb.row().text("💰 Narxini o'zgartirish", `ed:price:${p.id}`).text("📝 Tavsifini o'zgartirish", `ed:desc:${p.id}`);
   kb.row().text(p.installment ? "💳 Bo'lib to'lashni o'chirish" : "💳 Bo'lib to'lashni yoqish", `inst:${p.installment ? "off" : "on"}:${p.id}`);
+  if (discount) kb.row().text("🏷 Chegirmani olib tashlash", `disc:off:${p.id}`);
   return { text: lines.join("\n"), kb };
 }
 
@@ -819,7 +835,7 @@ async function promptContactUsername(ctx: MyContext) {
 // Turli odamlarning xabarlari parallel bajariladi (biri rasm yuklayotganda boshqalar kutmaydi),
 // bitta odamniki esa yuborilgan tartibda, birin-ketin. Bitta telefon ustidagi ishlar (joylash, sotildi, narx)
 // ikki admindan kelsa ham birin-ketin boradi: aks holda kanal e'lonida eski holat qolib ketishi mumkin.
-const PRODUCT_BUTTON = /^(?:sold|back|del|delok|inst:on|inst:off|ed:clear):(.+)$/;
+const PRODUCT_BUTTON = /^(?:sold|back|del|delok|inst:on|inst:off|disc:off|ed:clear):(.+)$/;
 
 function orderKeys(ctx: Context) {
   if (!ctx.from) return [];
@@ -1161,7 +1177,7 @@ bot.on("message:text", async (ctx) => {
     const price = parsePrice(text);
     if (!price) return ctx.reply("Narxni tushunmadim. Masalan: 8 530 000");
     prompts.delete(uid);
-    return finishApproval(ctx, listing, price);
+    return finishApproval(ctx, { ...listing, price: prompt.shopPrice }, price);
   }
   if (prompt && prompt.kind === "newBotFolder") {
     const folder = text.trim();
@@ -1332,12 +1348,13 @@ bot.callbackQuery(/^ext:(approve|reject):(.+)$/, async (ctx) => {
       data: { status: "rejected", reviewedBy: BigInt(ctx.from.id), reviewedAt: new Date() },
     });
     if (claim.count === 0) return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
+    await db.image.deleteMany({ where: { id: { in: listing.imageIds } } });
     await ctx.answerCallbackQuery({ text: "Rad etildi" });
     return updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "rejected", by));
   }
 
   if (listing.markupMode === "manual") {
-    setPrompt(ctx.from.id, { kind: "externalPrice", listingId: id });
+    setPrompt(ctx.from.id, { kind: "externalPrice", listingId: id, shopPrice: listing.price });
     return ctx.reply(
       `💰 Yakuniy narxni (markazda chiqadigan) kiriting.\nDo'kondagi narxi: ${formatPrice(listing.price)} so'm.\nMasalan: ${formatPrice(listing.price + 30_000)}`,
     );
@@ -1359,6 +1376,15 @@ bot.callbackQuery(/^inst:(on|off):(.+)$/, async (ctx) => {
     p,
     noTerms ? "⚠️ Hisob ko'rinishi uchun Mini App → Admin → Sozlamalar bo'limida muddat va foizlarni kiriting." : "✅ Mini App'da yangilandi.",
   );
+});
+
+bot.callbackQuery(/^disc:off:(.+)$/, async (ctx) => {
+  const existing = await loadProduct(ctx, ctx.match[1]);
+  if (!existing) return ctx.answerCallbackQuery({ text: "Topilmadi yoki ruxsat yo'q" });
+  const p = await db.product.update({ where: { id: existing.id }, data: { oldPrice: null }, include: { seller: true } });
+  await ctx.answerCallbackQuery({ text: "Chegirma olib tashlandi" });
+  await refreshApp();
+  await editCard(ctx, p, "✅ Mini App'da yangilandi.");
 });
 
 bot.callbackQuery(/^del:(.+)$/, async (ctx) => {

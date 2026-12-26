@@ -12,6 +12,7 @@ export async function GET(req: Request) {
     brand: sp.get("brand"),
     sort: sp.get("sort"),
     condition: sp.get("condition"),
+    price: sp.get("price"),
   });
   const { products, hasMore } = await getProducts(filters, page);
   return Response.json({ products, hasMore });

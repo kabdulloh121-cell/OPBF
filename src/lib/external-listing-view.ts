@@ -48,3 +48,7 @@ export function pendingListingButtons(l: Pick<ExternalListingLike, "id" | "marku
       : { text: "✏️ Narx kiritib tasdiqlash", callback_data: `ext:approve:${l.id}` };
   return [[approve], [{ text: "❌ Rad etish", callback_data: `ext:reject:${l.id}` }]];
 }
+
+export function priceChangedText(p: { name: string; price: number }, before: number, shop: string) {
+  return `💰 <b>${escapeHtml(p.name)}</b> (${escapeHtml(shop)}): do'kon narxni o'zgartirdi.\n${formatPrice(before)} → <b>${formatPrice(p.price)} so'm</b>`;
+}

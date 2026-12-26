@@ -1,12 +1,15 @@
+import { after } from "next/server";
 import { z } from "zod";
+import type { ExternalListing } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { validExternalSecret } from "@/lib/external-auth";
 import { guessBrand } from "@/lib/text";
 import { shopName } from "@/lib/external-shops";
 import { acceptListing } from "@/lib/external-listings";
+import { syncExternalPrice } from "@/lib/external-price";
 import { closeAdminMessages } from "@/lib/external-pending";
 import { pendingListingText, pendingListingButtons } from "@/lib/external-listing-view";
-import { sendTelegramMessage, sendTelegramPhoto, sendTelegramMediaGroup, externalAdminIds } from "@/lib/telegram-notify";
+import { editTelegramMessage, sendTelegramMessage, sendTelegramPhoto, sendTelegramMediaGroup, externalAdminIds } from "@/lib/telegram-notify";
 
 // "Telefon savdo botlari" oilasidagi 7 ta mustaqil do'kon-bot shu yo'lga yangi e'lon
 // yuborganda chaqiradi. Rasm+ma'lumot qabul qilinadi, @Onlinephonerobot adminlariga
@@ -44,13 +47,15 @@ const bodySchema = z.object({
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export async function POST(req: Request) {
-  if (!validExternalSecret(req.headers.get("x-external-secret"))) {
+  const secret = req.headers.get("x-external-secret");
+  if (!validExternalSecret(secret)) {
     return Response.json({ error: "Ruxsat yo'q" }, { status: 403 });
   }
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return Response.json({ error: "Ma'lumot noto'g'ri", details: parsed.error.flatten() }, { status: 400 });
   }
+  if (!validExternalSecret(secret, parsed.data.shopId)) return Response.json({ error: "Ruxsat yo'q" }, { status: 403 });
   const body = parsed.data;
 
   const buffers: Buffer[] = [];
@@ -88,29 +93,40 @@ export async function POST(req: Request) {
       buffers.map((b, i) => ({ mimeType: body.images[i].mimeType, data: new Uint8Array(b) })),
     );
     if (result.kind === "pending") return Response.json({ ok: true, id: result.id, note: "bu e'lon allaqachon navbatda" });
-    if (result.kind === "onSale") return Response.json({ ok: true, id: result.id, note: "bu telefon allaqachon sotuvda" });
-
-    const { listing, replaced } = result;
-    await closeAdminMessages(replaced, "replaced");
-
-    const text = pendingListingText(listing);
-    const buttons = pendingListingButtons(listing);
-    const notified: { adminId: number; messageId: number }[] = [];
-    for (const adminId of externalAdminIds()) {
-      try {
-        if (buffers.length === 1) await sendTelegramPhoto(adminId, buffers[0]);
-        else await sendTelegramMediaGroup(adminId, buffers);
-        const msg = await sendTelegramMessage(adminId, text, buttons);
-        notified.push({ adminId, messageId: msg.message_id });
-      } catch (e) {
-        console.error(`[external] admin ${adminId} ga xabar yuborilmadi:`, e instanceof Error ? e.message : e);
-      }
+    if (result.kind === "onSale") {
+      // Do'kon narxini o'zgartirib qayta yuborgan bo'lishi mumkin
+      const note = await syncExternalPrice(db, { shopId: body.shopId, externalPhoneId: body.externalPhoneId }, body.price);
+      return Response.json({ ok: true, id: result.id, note: `bu telefon allaqachon sotuvda, ${note}` });
     }
-    await db.externalListing.update({ where: { id: listing.id }, data: { notifiedMessages: notified } });
 
-    return Response.json({ ok: true, id: listing.id });
+    // Adminlarga xabar javobdan keyin ketadi: Telegram sekin bo'lsa ham do'kon-bot kutib qolmaydi va e'lonni qayta yubormaydi
+    after(() => notifyAdmins(result.listing, result.replaced, buffers).catch((e) => console.error("[external] adminlarga xabar:", e)));
+    return Response.json({ ok: true, id: result.listing.id });
   } catch (e) {
     console.error("[external] yangi e'lonni qabul qilib bo'lmadi:", e instanceof Error ? e.message : e);
     return Response.json({ error: "Ichki xato" }, { status: 500 });
+  }
+}
+
+async function notifyAdmins(listing: ExternalListing, replaced: ExternalListing[], photos: Buffer[]) {
+  await closeAdminMessages(replaced, "replaced");
+  const text = pendingListingText(listing);
+  const buttons = pendingListingButtons(listing);
+  const notified: { adminId: number; messageId: number }[] = [];
+  for (const adminId of externalAdminIds()) {
+    try {
+      if (photos.length === 1) await sendTelegramPhoto(adminId, photos[0]);
+      else await sendTelegramMediaGroup(adminId, photos);
+      const msg = await sendTelegramMessage(adminId, text, buttons);
+      notified.push({ adminId, messageId: msg.message_id });
+    } catch (e) {
+      console.error(`[external] admin ${adminId} ga xabar yuborilmadi:`, e instanceof Error ? e.message : e);
+    }
+  }
+  const now = await db.externalListing.update({ where: { id: listing.id }, data: { notifiedMessages: notified } });
+  // Xabar ketayotganda e'lon bekor bo'lgan yoki narxi o'zgargan bo'lishi mumkin
+  if (now.status === "cancelled") await closeAdminMessages([now], "cancelled");
+  else if (now.status === "pending" && now.price !== listing.price) {
+    for (const n of notified) await editTelegramMessage(n.adminId, n.messageId, pendingListingText(now), buttons).catch(() => {});
   }
 }
