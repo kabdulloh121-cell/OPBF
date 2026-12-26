@@ -8,6 +8,7 @@ type Update = Record<string, unknown> & { update_id: number };
 export class FakeTelegram {
   calls: Call[] = [];
   fileDelayMs = 0;
+  photoDelayMs = 0; // sendPhoto javobi shuncha kechikadi
   editDelaysMs: number[] = []; // kanal izohini tahrirlash so'rovlari navbat bilan shuncha kechikadi
   captions = new Map<number, string>(); // kanaldagi e'lonlarning hozirgi matni
   private pending: Update[] = [];
@@ -25,9 +26,15 @@ export class FakeTelegram {
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
       const method = url.split("/").pop()!;
-      const body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      // Rasm fayl bo'lib yuborilganda so'rov JSON emas, forma ko'rinishida keladi: undan faqat chat_id kerak
+      const chatId = /name="chat_id"\r\n\r\n(-?\d+)/.exec(raw)?.[1];
+      const body = raw.startsWith("{") ? (JSON.parse(raw) as Record<string, unknown>) : chatId ? { chat_id: Number(chatId) } : {};
       if (method === "getUpdates") return this.poll(res, Number(body.offset ?? 0));
       this.calls.push({ method, body, at: Date.now() });
+      if (method === "sendPhoto") {
+        setTimeout(() => this.reply(res, this.result(method, body)), this.photoDelayMs);
+        return;
+      }
       if (method !== "editMessageCaption") return this.reply(res, this.result(method, body));
       setTimeout(() => {
         this.captions.set(Number(body.message_id), String(body.caption));

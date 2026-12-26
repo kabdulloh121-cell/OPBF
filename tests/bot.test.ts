@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
+import { acceptListing, markExternalSold, removeExternal, type NewListing } from "../src/lib/external-listings";
 import { FakeTelegram } from "./fake-telegram";
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -89,10 +90,12 @@ beforeEach(async () => {
   await db.product.deleteMany();
   await db.sale.deleteMany();
   await db.image.deleteMany();
+  await db.externalListing.deleteMany();
   await db.botDraft.deleteMany();
   await db.member.deleteMany();
   await db.setting.deleteMany();
   tg.fileDelayMs = 0;
+  tg.photoDelayMs = 0;
   tg.editDelaysMs = [];
   tg.captions.clear();
   tg.calls = [];
@@ -251,6 +254,8 @@ test("pastki panel: admin hamma tugmani, e'lon paytida faqat bekor qilishni, xar
     ["➕ Yangi telefon", "📋 Ro'yxat"],
     ["⚙️ Boshqaruv", "ℹ️ Yordam"],
     ["📣 Kanalga e'lon", "✉️ Aloqa"],
+    ["📨 Kutilayotgan e'lonlar"],
+    ["🏪 Botlar"],
     ["🛍 Mini App"],
   ];
   assert.deepEqual(panel(await send(ADMIN, "/start", /Salom/)), menu);
@@ -300,4 +305,129 @@ test("ikki admin bir vaqtda bir xil telefon qo'shsa, ikkalasi ham joylanadi", as
   await Promise.all([ADMIN, ADMIN2].map((u) => tg.waitFor(u, /Mini App'ga qo'shildi/, at)));
   const slugs = (await db.product.findMany()).map((p) => p.slug).sort();
   assert.deepEqual(slugs, ["iphone-13", "iphone-13-2"]);
+});
+
+// ---------- Do'kon-botlardan kelgan e'lonlar ----------
+
+const KEY = { shopId: 1, externalPhoneId: 77 };
+
+function send(over: Partial<NewListing> = {}, image = "rasm") {
+  const data: NewListing = {
+    ...KEY,
+    shopName: "mbromobile",
+    name: "iPhone 14 Pro",
+    brand: "Apple",
+    description: "",
+    price: 8_800_000,
+    markupMode: "auto",
+    markupAmount: 100_000,
+    storage: "256 GB",
+    ...over,
+  };
+  return acceptListing(db, data, [{ mimeType: "image/jpeg", data: new Uint8Array(Buffer.from(image)) }]);
+}
+
+async function sendNew(over: Partial<NewListing> = {}) {
+  const result = await send(over);
+  assert.equal(result.kind, "created");
+  return (result as Extract<typeof result, { kind: "created" }>).listing;
+}
+
+async function pressAndWait(data: string, expect: RegExp) {
+  const at = tg.calls.length;
+  tg.push(tg.press(ADMIN, data));
+  return tg.waitFor(ADMIN, expect, at);
+}
+
+test("do'kon bir e'lonni qayta yuborsa, navbatda bitta e'lon qoladi", async () => {
+  const [a, b] = await Promise.all([send(), send()]);
+  assert.deepEqual([a.kind, b.kind].sort(), ["created", "pending"]);
+  assert.equal(await db.externalListing.count(), 1);
+  assert.equal(await db.image.count(), 1);
+});
+
+test("do'kon navbatdagi e'lonni boshqa narx bilan yuborsa, yangisi eskisining o'rnini oladi", async () => {
+  const old = await sendNew();
+  const next = await send({ price: 8_500_000 });
+  assert.ok(next.kind === "created" && next.replaced[0].id === old.id);
+  const pending = await db.externalListing.findMany({ where: { status: "pending" } });
+  assert.deepEqual(pending.map((l) => l.price), [8_500_000]);
+  assert.equal(await db.image.count(), 1);
+});
+
+test("sotuvdagi telefon qayta yuborilsa, yangi e'lon ochilmaydi; sotilgandan keyin ochiladi", async () => {
+  const listing = await sendNew();
+  await startBot();
+  await pressAndWait(`ext:approve:${listing.id}`, /Mini App'ga qo'shildi, narxi: 8 900 000/);
+  assert.equal((await send()).kind, "onSale");
+  assert.equal((await markExternalSold(db, KEY)).sold.length, 1);
+
+  const again = await sendNew();
+  await pressAndWait(`ext:approve:${again.id}`, /Mini App'ga qo'shildi/);
+  assert.equal((await markExternalSold(db, KEY)).sold.length, 1);
+  assert.equal(await db.product.count({ where: { stock: { gt: 0 } } }), 0);
+  assert.equal(await db.sale.count(), 2);
+});
+
+test("eski nusxalar qolgan bo'lsa, «Sotildi» hammasini yopadi va bitta sotuv yozadi", async () => {
+  for (const id of ["n1", "n2"]) {
+    await addPhone(id);
+    await db.product.update({ where: { id }, data: { externalShopId: 1, externalPhoneId: 77 } });
+  }
+  await sendNew({ externalPhoneId: 78 });
+  const { sold, cancelled } = await markExternalSold(db, KEY);
+  assert.deepEqual([sold.length, cancelled.length], [2, 0]);
+  assert.equal(await db.product.count({ where: { stock: { gt: 0 } } }), 0);
+  assert.equal(await db.sale.count(), 1);
+  assert.equal(await db.externalListing.count({ where: { status: "pending" } }), 1, "boshqa telefonga tegmaydi");
+  assert.equal((await markExternalSold(db, KEY)).soldBefore, true);
+});
+
+test("navbatda eskidan qolgan takror e'lon tasdiqlansa, ikkinchi telefon yaratilmaydi", async () => {
+  const listing = await sendNew();
+  const twin = await db.externalListing.create({ data: { ...listing, id: undefined, notifiedMessages: [], imageIds: [] } });
+  await startBot();
+  await pressAndWait(`ext:approve:${listing.id}`, /Mini App'ga qo'shildi/);
+  await pressAndWait(`ext:approve:${twin.id}`, /allaqachon sotuvda/);
+  assert.equal(await db.product.count(), 1);
+});
+
+test("tasdiqlashda baza xato bersa, e'lon navbatda qoladi va qayta urinish ishlaydi", async () => {
+  const listing = await sendNew();
+  await db.$executeRawUnsafe("CREATE FUNCTION sinov_xato() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'sinov'; END $$ LANGUAGE plpgsql");
+  await db.$executeRawUnsafe('CREATE TRIGGER sinov_xato BEFORE INSERT ON "Product" FOR EACH ROW EXECUTE FUNCTION sinov_xato()');
+  await startBot();
+  try {
+    const failed = await pressAndWait(`ext:approve:${listing.id}`, /navbatda qoldi/);
+    assert.match(JSON.stringify(failed.body.reply_markup), new RegExp(`ext:approve:${listing.id}`));
+  } finally {
+    await db.$executeRawUnsafe("DROP FUNCTION sinov_xato() CASCADE");
+  }
+  assert.equal((await db.externalListing.findUniqueOrThrow({ where: { id: listing.id } })).status, "pending");
+  assert.equal(await db.member.count(), 0);
+  await pressAndWait(`ext:approve:${listing.id}`, /Mini App'ga qo'shildi/);
+  const after = await db.externalListing.findUniqueOrThrow({ where: { id: listing.id } });
+  assert.deepEqual([after.status, after.productId], ["approved", (await db.product.findFirstOrThrow()).id]);
+});
+
+test("kanalga joylanayotganda telefon sotilsa, kanalda ham «SOTILDI» bo'ladi", async () => {
+  const listing = await sendNew();
+  await startBot();
+  tg.photoDelayMs = 700;
+  const at = tg.calls.length;
+  tg.push(tg.press(ADMIN, `ext:approve:${listing.id}`));
+  await tg.waitCount("sendPhoto", 1, at);
+  await markExternalSold(db, KEY);
+  await tg.waitFor(ADMIN, /Mini App'ga qo'shildi/, at);
+  assert.match([...tg.captions.values()].join(), /SOTILDI/);
+});
+
+test("do'kon telefonni olib tashlasa, telefon, rasmi va navbatdagi e'lon o'chadi", async () => {
+  const listing = await sendNew();
+  assert.equal((await removeExternal(db, KEY)).cancelled[0].id, listing.id);
+  const next = await sendNew();
+  await startBot();
+  await pressAndWait(`ext:approve:${next.id}`, /Mini App'ga qo'shildi/);
+  assert.equal((await removeExternal(db, KEY)).removed.length, 1);
+  assert.deepEqual([await db.product.count(), await db.image.count()], [0, 0]);
 });
