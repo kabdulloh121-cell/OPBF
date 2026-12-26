@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
-import { nextOldPrice } from "../src/lib/pricing";
+import { parseMoney, parseRate, priceText, usdToSom } from "../src/lib/money";
+import { changePrice, nextOldPrice } from "../src/lib/pricing";
+import { getUsdRate, setUsdRate } from "../src/lib/usd";
 import { searchProductIds, searchWords } from "../src/lib/search";
 import { acceptListing, markExternalSold, removeExternal, updateExternalPrice, type NewListing } from "../src/lib/external-listings";
 import { FakeTelegram } from "./fake-telegram";
@@ -444,7 +446,7 @@ test("do'kon narxni o'zgartirsa, ustama saqlanadi va tushgan narx chegirma bo'li
   assert.equal((await updateExternalPrice(db, KEY, 9_000_000)).kind, "same");
   const cheaper = await updateExternalPrice(db, KEY, 8_500_000);
   assert.ok(cheaper.kind === "updated");
-  assert.deepEqual([cheaper.before, cheaper.product.price, cheaper.product.oldPrice], [9_100_000, 8_600_000, 9_100_000]);
+  assert.deepEqual([cheaper.before.price, cheaper.product.price, cheaper.product.oldPrice], [9_100_000, 8_600_000, 9_100_000]);
 
   await markExternalSold(db, KEY);
   assert.equal((await updateExternalPrice(db, KEY, 8_000_000)).kind, "none");
@@ -510,4 +512,179 @@ test("qidiruv so'zlarni alohida, xotira va rang bilan birga qidiradi", async () 
   assert.equal(await find("samsung a55 kok"), "c");
   assert.equal(await find("nokia"), "");
   assert.equal(await find(" .* "), undefined);
+});
+
+// ---------- Dollar narxi ----------
+
+test("yozilgan narx: valyutasi aniq bo'lsa tushuniladi, noaniq kichik son so'raladi", () => {
+  const uzs = (value: number) => ({ currency: "UZS", value });
+  const usd = (value: number) => ({ currency: "USD", value });
+  const cases: [string, unknown][] = [
+    ["12 500 000", uzs(12_500_000)],
+    ["12.500.000 so'm", uzs(12_500_000)],
+    ["12,5 mln", uzs(12_500_000)],
+    ["850 ming", uzs(850_000)],
+    ["50 000 so'm", uzs(50_000)],
+    ["350$", usd(350)],
+    ["$1,200", usd(1200)],
+    ["1 200 $", usd(1200)],
+    ["350 dollar", usd(350)],
+    ["350 USD", usd(350)],
+    ["350 y.e.", usd(350)],
+    ["350", { unclear: 350 }],
+    ["1200", { unclear: 1200 }],
+    ["12500", { unclear: 12_500 }],
+    ["5", null],
+    ["12,5", null],
+    ["1200 so'm", null],
+    ["350$ so'm", null],
+    ["5 000 000 $", null],
+    ["arzon", null],
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(parseMoney(text), expected, text);
+  assert.deepEqual(["12 100", "12100 so'm", "12.100", "1210", "121000", "350$"].map(parseRate), [12_100, 12_100, 12_100, null, null, null]);
+});
+
+const phone = (id: string) => db.product.findUniqueOrThrow({ where: { id } });
+const setPhonePrice = (id: string, value: number, currency: "USD" | "UZS" = "USD") => db.$transaction((tx) => changePrice(tx, id, { currency, value }));
+
+test("kurs o'zgarsa, faqat dollarli telefonning so'mdagi narxi o'zgaradi, chegirma esa dollarda qoladi", async () => {
+  await addPhone("dollarli");
+  await addPhone("somli");
+  await db.product.update({ where: { id: "somli" }, data: { price: 5_000_000, oldPrice: 5_500_000 } });
+  await assert.rejects(setPhonePrice("dollarli", 400), /kursi kiritilmagan/);
+  await setUsdRate(db, 12_000);
+  await setPhonePrice("dollarli", 400);
+  let p = await phone("dollarli");
+  assert.deepEqual([p.price, p.priceUsd, p.oldPrice, p.oldPriceUsd], [4_800_000, 400, null, null]);
+
+  assert.equal(await setUsdRate(db, 11_000), 1);
+  p = await phone("dollarli");
+  assert.deepEqual([p.price, p.oldPrice], [4_400_000, null], "kurs tushgani chegirma emas");
+
+  await setPhonePrice("dollarli", 350);
+  await setUsdRate(db, 12_345);
+  p = await phone("dollarli");
+  assert.deepEqual([p.price, p.priceUsd, p.oldPrice, p.oldPriceUsd], [4_321_000, 350, 4_938_000, 400]);
+  assert.equal(priceText(p), "350 $ ≈ 4 321 000 so'm");
+
+  await setPhonePrice("dollarli", 4_000_000, "UZS");
+  p = await phone("dollarli");
+  assert.deepEqual([p.price, p.priceUsd, p.oldPrice, p.oldPriceUsd], [4_000_000, null, null, null], "valyuta almashsa chegirma chiqmaydi");
+  const other = await phone("somli");
+  assert.deepEqual([other.price, other.oldPrice], [5_000_000, 5_500_000]);
+});
+
+test("kurs o'zgarayotganda saqlangan narx eski kurs bilan qolib ketmaydi", async () => {
+  await addPhone("poco");
+  await setUsdRate(db, 12_000);
+  for (let i = 0; i < 10; i++) {
+    const rate = 12_100 + i * 100;
+    await Promise.all([setPhonePrice("poco", 300 + i), setUsdRate(db, rate)]);
+    assert.equal((await phone("poco")).price, usdToSom(300 + i, rate));
+  }
+});
+
+// Yangi telefonni narx so'raladigan joygacha olib boradi
+async function draftToPrice() {
+  let at = tg.calls.length;
+  tg.push(tg.text(ADMIN, "/yangi"), tg.photo(ADMIN, "d1"));
+  await tg.waitFor(ADMIN, /1 ta rasm qabul/, at);
+  for (const [update, expect] of [
+    [tg.press(ADMIN, "w:photos-done"), /nomini yozing/],
+    [tg.text(ADMIN, "iPhone 13"), /Brendini/],
+    [tg.press(ADMIN, "w:brand:Apple"), /Narxini/],
+  ] as const) {
+    at = tg.calls.length;
+    tg.push(update);
+    await tg.waitFor(ADMIN, expect, at);
+  }
+}
+
+async function sayAndWait(text: string, expect: RegExp) {
+  const at = tg.calls.length;
+  tg.push(tg.text(ADMIN, text));
+  return tg.waitFor(ADMIN, expect, at);
+}
+
+test("yangi telefon: «350» so'raladi, kurs yo'q bo'lsa kiritiladi, kanalda ikkala narx chiqadi", async () => {
+  await startBot();
+  await draftToPrice();
+  const question = await sayAndWait("350", /so'mmi yoki dollarmi/);
+  assert.match(JSON.stringify(question.body.reply_markup), /350 \$.*cur:USD:350.*350 000 so'm.*cur:UZS:350/);
+  await pressAndWait("cur:USD:350", /kursi hali kiritilmagan/);
+  await sayAndWait("12 100", /Xotirasi/);
+  assert.equal(await getUsdRate(db), 12_100);
+  await pressAndWait("w:skip", /Rangini/);
+  await pressAndWait("w:skip", /Holati/);
+  await pressAndWait("w:cond:USED", /Qo'shimcha/);
+  await pressAndWait("w:skip", /350 \$<\/b> ≈ 4 235 000 so'm/);
+  const at = tg.calls.length;
+  await pressAndWait("w:pub", /Mini App'ga qo'shildi/);
+  const post = tg.calls.slice(at).find((c) => c.method === "sendPhoto" && c.body.chat_id === "-100500");
+  assert.match(String(post?.body.caption), /350 \$<\/b> ≈ 4 235 000 so'm/);
+  const p = await db.product.findFirstOrThrow();
+  assert.deepEqual([p.price, p.priceUsd], [4_235_000, 350]);
+});
+
+test("so'm tanlansa «ming» qo'shiladi; eskirgan tugma narxni o'zgartirmaydi", async () => {
+  await addPhone("poco");
+  await startBot();
+  await pressAndWait("ed:price:poco", /Yangi narxni yozing/);
+  await sayAndWait("1200", /so'mmi yoki dollarmi/);
+  await sayAndWait("850", /850.*so'mmi yoki dollarmi/);
+  await pressAndWait("cur:UZS:850", /850 000 so'm/);
+  assert.equal((await phone("poco")).price, 850_000);
+  await pressAndWait("cur:UZS:1200", /eskirgan/);
+  assert.equal((await phone("poco")).price, 850_000);
+});
+
+test("kurs o'zgarsa, kanaldagi dollarli e'lonlar yangilanadi, bot o'chiq paytda o'zgargan bo'lsa ham", async () => {
+  await addPhone("dollarli");
+  await addPhone("somli");
+  await db.product.update({ where: { id: "somli" }, data: { telegramMessageIds: [78] } });
+  await setUsdRate(db, 12_000);
+  await setPhonePrice("dollarli", 400);
+  const synced = async (rate: string) => {
+    for (let i = 0; i < 200; i++) {
+      if ((await db.setting.findUnique({ where: { key: "usdRateInChannel" } }))?.value === rate) return;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.fail(`kanal ${rate} kursga o'tmadi`);
+  };
+  await startBot();
+  await synced("12000");
+  assert.match(tg.captions.get(77)!, /400 \$<\/b> ≈ 4 800 000 so'm/);
+  await sayAndWait("/kurs 12 500", /1 \$ = 12 500 so'm \(avval 12 000\)[^]*1 ta telefon/);
+  await synced("12500");
+  assert.match(tg.captions.get(77)!, /400 \$<\/b> ≈ 5 000 000 so'm/);
+  assert.equal(tg.captions.has(78), false, "so'mli e'longa tegilmaydi");
+});
+
+test("do'kon valyutasiz «350» yuborsa, admin aniqlaydi va keyingi narxlar dollar deb olinadi", async () => {
+  await setUsdRate(db, 12_000);
+  const listing = await sendNew({ price: 350, markupAmount: 100_000 });
+  await startBot();
+  await pressAndWait(`ext:approve:${listing.id}`, /valyutasi noaniq/);
+  await sayAndWait("370$", /narxi: 370 \$ ≈ 4 440 000 so'm/);
+  const cheaper = await updateExternalPrice(db, KEY, 330);
+  assert.ok(cheaper.kind === "updated");
+  assert.deepEqual([cheaper.product.priceUsd, cheaper.product.oldPriceUsd, cheaper.product.price], [350, 370, 4_200_000]);
+  assert.equal((await updateExternalPrice(db, KEY, 4_000_000)).kind, "unclear", "so'mga o'tsa, narxga tegilmaydi");
+  assert.equal((await db.product.findFirstOrThrow()).priceUsd, 350);
+});
+
+test("do'kon dollarda yuborsa, ustama ham dollarda; so'mli telefonga kichik narx kelsa, tegilmaydi", async () => {
+  const usd = await sendNew({ price: 700, currency: "USD", markupAmount: 20 });
+  await startBot();
+  await pressAndWait(`ext:approve:${usd.id}`, /kursi hali kiritilmagan/);
+  await sayAndWait("12 000", /narxi: 720 \$ ≈ 8 640 000 so'm/);
+  const next = await updateExternalPrice(db, KEY, 690, "USD");
+  assert.ok(next.kind === "updated" && next.product.priceUsd === 710);
+
+  const other = { shopId: 1, externalPhoneId: 78 };
+  const uzs = await sendNew({ ...other });
+  await pressAndWait(`ext:approve:${uzs.id}`, /narxi: 8 900 000/);
+  assert.equal((await updateExternalPrice(db, other, 700)).kind, "unclear");
+  assert.equal((await db.product.findFirstOrThrow({ where: { externalPhoneId: 78 } })).price, 8_900_000);
 });

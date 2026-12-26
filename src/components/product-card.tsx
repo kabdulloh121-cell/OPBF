@@ -26,7 +26,7 @@ export function ProductCard({ product }: { product: Card }) {
         <p className="truncate text-xs text-ink-soft">{[product.storage, product.color].filter(Boolean).join(", ") || " "}</p>
         <h3 className="mt-0.5 line-clamp-2 text-sm font-extrabold leading-snug">{product.name}</h3>
         <div className="mt-1.5">
-          <Price value={product.price} old={product.oldPrice} />
+          <Price value={product.price} old={product.oldPrice} usd={product.priceUsd} oldUsd={product.oldPriceUsd} />
         </div>
       </div>
     </Link>

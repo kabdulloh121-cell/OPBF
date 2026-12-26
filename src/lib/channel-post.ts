@@ -1,9 +1,11 @@
 // Kanal e'lonining matni va tugmalari. Bot ham, admin panel ham shu fayldan foydalanadi: e'lon ikkalasida bir xil chiqadi.
+import { formatMoney, ownMoney } from "./money";
 import { conditionLabels, formatPrice } from "./format";
 
 export type AdFields = {
   name: string;
   price: number;
+  priceUsd?: number | null;
   storage?: string | null;
   color?: string | null;
   condition: "NEW" | "USED";
@@ -30,7 +32,7 @@ export function buildCaption(
     `✨ ${conditionLabels[p.condition]}`,
   ].filter(Boolean);
   head.push(specs.join("  ·  "));
-  head.push(`💰 <b>${formatPrice(p.price)} so'm</b>`);
+  head.push(`💰 <b>${formatMoney(ownMoney(p))}</b>${p.priceUsd ? ` ≈ ${formatPrice(p.price)} so'm` : ""}`);
 
   const tail: string[] = [];
   if (opts.appUrl) tail.push(`📲 <a href="${escapeHtml(opts.appUrl)}">Mini App'da ko'rish</a>`);

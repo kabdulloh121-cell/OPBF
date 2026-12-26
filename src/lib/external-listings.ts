@@ -3,7 +3,8 @@
 //
 // Diqqat: bu faylni ham Next.js, ham bot (tsx) import qiladi, shuning uchun "server-only" yo'q.
 import type { ExternalListing, Prisma, PrismaClient, Product } from "../generated/prisma/client";
-import { changePrice, MAX_PRICE } from "./pricing";
+import { SMALL_PRICE, validMoney, type Currency, type Money } from "./money";
+import { changePrice } from "./pricing";
 import { recordSale } from "./sales";
 import { imageIdFromUrl } from "./text";
 
@@ -111,21 +112,38 @@ export function removeExternal(db: PrismaClient, key: ExternalKey) {
   });
 }
 
-// Do'kon narxni o'zgartirdi (price: do'konning o'z narxi). Sotuvdagi telefonda ustama so'mda o'zgarmay qoladi,
-// shuning uchun admin qo'lda qo'ygan ustama ham saqlanadi. Navbatdagi e'londa faqat narx almashadi
-export function updateExternalPrice(db: PrismaClient, key: ExternalKey, price: number) {
+// Do'kon valyutasini aytmay juda kichik narx yuborgan (masalan 350): so'mmi yoki dollarmi, admin aniqlaydi
+export const unclearPrice = (l: { price: number; currency: string }) => l.currency !== "USD" && l.price < SMALL_PRICE;
+
+// Do'kon narxni o'zgartirdi (price: do'konning o'z narxi). Sotuvdagi telefonda ustama o'zgarmay qoladi,
+// shuning uchun admin qo'lda qo'ygan ustama ham saqlanadi. Navbatdagi e'londa faqat narx almashadi.
+// Valyutalar mos kelmasa yoki narx noaniq bo'lsa, telefon narxiga tegilmaydi ("unclear"): admin o'zi hal qiladi
+export function updateExternalPrice(db: PrismaClient, key: ExternalKey, price: number, given?: Currency) {
   return db.$transaction(async (tx) => {
+    // Do'kon valyutani yozmasa ham, bu telefon dollarda ekani avvaldan ma'lum bo'lsa, kichik son dollar deb olinadi
+    const currencyFor = (l: { currency: string }): Currency => given ?? (l.currency === "USD" && price < SMALL_PRICE ? "USD" : "UZS");
     await lockExternalPhone(tx, key);
     const pendingWhere = { shopId: key.shopId, externalPhoneId: key.externalPhoneId, status: "pending" };
-    const changed = await tx.externalListing.updateMany({ where: { ...pendingWhere, price: { not: price } }, data: { price } });
-    if (changed.count) return { kind: "pending" as const, listings: await tx.externalListing.findMany({ where: pendingWhere }) };
+    const pending = (await tx.externalListing.findMany({ where: pendingWhere })).filter((l) => l.price !== price || l.currency !== currencyFor(l));
+    if (pending.length) {
+      const listings = [];
+      for (const l of pending) listings.push(await tx.externalListing.update({ where: { id: l.id }, data: { price, currency: currencyFor(l) } }));
+      return { kind: "pending" as const, listings };
+    }
 
-    const current = await tx.product.findFirst({ where: onSale(key), orderBy: { createdAt: "desc" } });
+    const current = await tx.product.findFirst({ where: onSale(key), include: { seller: true }, orderBy: { createdAt: "desc" } });
     const listing = current && (await tx.externalListing.findFirst({ where: { productId: current.id } }));
     if (!current || !listing) return { kind: "none" as const };
-    const next = price + current.price - listing.price;
-    if (listing.price === price || next <= 0 || next > MAX_PRICE) return { kind: "same" as const };
+    const currency = currencyFor(listing);
+    if (listing.price === price && listing.currency === currency) return { kind: "same" as const };
+    const sent: Money = { currency, value: price };
+    const own = current.priceUsd === null ? current.price : current.priceUsd;
+    const next: Money = { currency, value: price + own - listing.price };
+    const comparable = currency === listing.currency && (currency === "USD") === (current.priceUsd !== null);
+    if (!comparable || unclearPrice(listing) || unclearPrice({ price, currency }) || !validMoney(next)) {
+      return { kind: "unclear" as const, product: current, sent, shopName: listing.shopName };
+    }
     await tx.externalListing.update({ where: { id: listing.id }, data: { price } });
-    return { kind: "updated" as const, product: await changePrice(tx, current.id, next), before: current.price, shopName: listing.shopName };
+    return { kind: "updated" as const, product: await changePrice(tx, current.id, next), before: current, shopName: listing.shopName };
   });
 }

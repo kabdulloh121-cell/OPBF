@@ -22,6 +22,8 @@ const cardSelect = {
   brand: true,
   price: true,
   oldPrice: true,
+  priceUsd: true,
+  oldPriceUsd: true,
   storage: true,
   color: true,
   condition: true,

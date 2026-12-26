@@ -65,7 +65,7 @@ async function ProductDetails({ params }: { params: Params }) {
           </p>
 
           <div className="mt-4">
-            <Price value={product.price} old={product.oldPrice} size="xl" />
+            <Price value={product.price} old={product.oldPrice} usd={product.priceUsd} oldUsd={product.oldPriceUsd} size="xl" />
           </div>
           <p className={`mt-2 text-sm font-semibold ${inStock ? "text-ink" : "text-ink-soft line-through"}`}>
             {inStock ? "Sotuvda bor" : "Sotilgan"}

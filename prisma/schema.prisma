@@ -69,8 +69,11 @@ model Product {
   name        String
   brand       String
   description String    @default("")
-  price       Int // so'mda
+  price       Int // so'mda; dollarli telefonda priceUsd dan kurs bo'yicha hisoblanadi (filtr va tartib shu bo'yicha)
   oldPrice    Int?
+  // Narx dollarda qo'yilgan bo'lsa. Kurs o'zgarsa, price va oldPrice qayta hisoblanadi (src/lib/usd.ts)
+  priceUsd    Int?
+  oldPriceUsd Int?
   storage     String? // masalan "256 GB"
   ram         String? // masalan "8 GB"
   color       String?
@@ -120,6 +123,7 @@ model ExternalListing {
   brand           String
   description     String   @default("")
   price           Int // do'konning o'z narxi, ustamasiz
+  currency        String   @default("UZS") // "UZS" | "USD": price va markupAmount shu valyutada
   markupMode      String // "auto" | "manual"
   markupAmount    Int      @default(0)
   storage         String?

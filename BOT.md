@@ -27,6 +27,14 @@ Mini App → Admin → Sozlamalar → «Bo'lib to'lash shartlari»: har muddat (
 
 Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: yangi telefon qo'shganda bot so'raydi (shartlar kiritilgan bo'lsa), keyin esa botdagi 📋 Ro'yxat yoki Admin → Telefonlar orqali. Hisoblagich faqat hisoblaydi, to'lov qabul qilmaydi.
 
+## Dollar narxi
+
+- Narxni so'mda (`12,5 mln`) yoki dollarda (`350$`) yozish mumkin. Valyutasiz kichik son (`350`, `1200`) yozilsa, bot so'mmi yoki dollarmi deb so'raydi.
+- Kursni admin o'zi kiritadi: `/kurs`, ⚙️ Boshqaruv → «Dollar kursi» yoki Mini App → Admin → Sozlamalar. Kurs kiritilmaguncha dollarda narx qo'yib bo'lmaydi (bot shu joyda kursni so'raydi).
+- Xaridor ikkala narxni ko'radi: `350 $ ≈ 4 235 000 so'm` (1 000 so'mgacha yaxlitlanadi). Filtr, tartiblash va bo'lib to'lash hisobi so'mdagi narx bo'yicha ishlaydi.
+- Kurs o'zgarsa, dollarli telefonlarning so'mdagi narxi darhol, kanaldagi e'lonlari birin-ketin (har biri 3 soniya) yangilanadi. So'mda narxlangan telefonlar o'zgarmaydi. Kurs o'zgarishi «Chegirma» chiqarmaydi: chegirma dollardagi narx tushganda chiqadi.
+- Do'kon-botlar `/api/external/listings` va `/api/external/price` ga ixtiyoriy `currency: "USD"` yuborishi mumkin (unda ustama ham dollarda). Yozilmasa, so'm deb olinadi; 100 000 dan kichik bo'lsa, narxni admin aniqlaydi.
+
 ## Bir vaqtda ishlash va qayta ishga tushish
 
 - Turli odamlarning xabarlari parallel bajariladi: bir admin rasm yuklayotganda boshqalar kutmaydi. Bitta odamning xabarlari esa yuborilgan tartibda bajariladi.
@@ -79,8 +87,9 @@ Tugmalar xabar yozish maydoni ostidagi panelda turadi. E'lon to'ldirilayotganda 
 | ⚙️ Boshqaruv | superadmin | Kanalga e'lon tugmasi, aloqa username'i |
 | 🛍 Mini App | superadmin | Mini App'ni (Admin bo'limi bilan) ochadigan tugma yuboradi |
 | 🛍 Telefonlarni ko'rish | xaridor | Mini App'ni ochadi |
+| `/kurs`, `/kurs 12100` | superadmin | Dollar kursini o'zgartiradi |
 | ℹ️ Yordam, `/help` | superadmin | Qisqa yo'riqnoma |
 | Telefon nomini yozish | superadmin | Shu nom bo'yicha qidiradi |
 | ❌ Bekor qilish, `/bekor` | superadmin | Joriy ishni bekor qiladi |
 
-Rasmlar 1–10 ta, albom qilib yuborsa ham bo'ladi (oddiy rasm qilib, fayl emas). Narx: `12 500 000`, `12500000`, `12,5 mln` yoki `850 ming`. Albomli e'longa Telegram tugma qo'yishga ruxsat bermaydi, shuning uchun havolalar matnda bo'ladi.
+Rasmlar 1–10 ta, albom qilib yuborsa ham bo'ladi (oddiy rasm qilib, fayl emas). Narx: `12 500 000`, `12500000`, `12,5 mln`, `850 ming` yoki `350$`. Albomli e'longa Telegram tugma qo'yishga ruxsat bermaydi, shuning uchun havolalar matnda bo'ladi.

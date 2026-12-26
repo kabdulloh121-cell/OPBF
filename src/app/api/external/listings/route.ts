@@ -8,6 +8,7 @@ import { shopName } from "@/lib/external-shops";
 import { acceptListing } from "@/lib/external-listings";
 import { syncExternalPrice } from "@/lib/external-price";
 import { closeAdminMessages } from "@/lib/external-pending";
+import { MAX_PRICE, MAX_USD } from "@/lib/money";
 import { pendingListingText, pendingListingButtons } from "@/lib/external-listing-view";
 import { editTelegramMessage, sendTelegramMessage, sendTelegramPhoto, sendTelegramMediaGroup, externalAdminIds } from "@/lib/telegram-notify";
 
@@ -22,14 +23,16 @@ const imageSchema = z.object({
   dataBase64: z.string().min(1),
 });
 
-const bodySchema = z.object({
+const listingSchema = z.object({
   shopId: z.number().int().min(1).max(999),
   shopName: z.string().min(1).max(60).optional(),
   externalPhoneId: z.number().int().min(1),
   name: z.string().min(1).max(120),
   brand: z.string().max(40).optional(),
   description: z.string().max(3000).optional(),
-  price: z.number().int().min(1).max(2_000_000_000),
+  price: z.number().int().min(1).max(MAX_PRICE),
+  // price va markupAmount shu valyutada. Yozilmasa, so'm deb olinadi
+  currency: z.enum(["UZS", "USD"]).optional(),
   markupMode: z.enum(["auto", "manual"]),
   markupAmount: z.number().int().min(0).max(100_000_000).optional(),
   storage: z.string().max(40).nullish(),
@@ -42,6 +45,12 @@ const bodySchema = z.object({
   processor: z.string().max(60).nullish(),
   installment: z.boolean().optional(),
   images: z.array(imageSchema).min(1).max(10),
+});
+
+// Ustama so'mda qolib ketsa (masalan 350 $ + 100 000), telefon noto'g'ri narxda chiqmasin
+const bodySchema = listingSchema.refine((b) => b.currency !== "USD" || b.price + (b.markupAmount ?? 0) <= MAX_USD, {
+  path: ["price"],
+  message: "Dollardagi narx yoki ustama juda katta (ustama ham dollarda bo'lishi kerak)",
 });
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -78,6 +87,7 @@ export async function POST(req: Request) {
         brand: body.brand || guessBrand(body.name) || "Boshqa",
         description: body.description ?? "",
         price: body.price,
+        currency: body.currency ?? "UZS",
         markupMode: body.markupMode,
         markupAmount: body.markupMode === "auto" ? (body.markupAmount ?? 0) : 0,
         storage: body.storage ?? null,
@@ -95,7 +105,7 @@ export async function POST(req: Request) {
     if (result.kind === "pending") return Response.json({ ok: true, id: result.id, note: "bu e'lon allaqachon navbatda" });
     if (result.kind === "onSale") {
       // Do'kon narxini o'zgartirib qayta yuborgan bo'lishi mumkin
-      const note = await syncExternalPrice(db, { shopId: body.shopId, externalPhoneId: body.externalPhoneId }, body.price);
+      const note = await syncExternalPrice(db, { shopId: body.shopId, externalPhoneId: body.externalPhoneId }, body.price, body.currency);
       return Response.json({ ok: true, id: result.id, note: `bu telefon allaqachon sotuvda, ${note}` });
     }
 
@@ -126,7 +136,7 @@ async function notifyAdmins(listing: ExternalListing, replaced: ExternalListing[
   const now = await db.externalListing.update({ where: { id: listing.id }, data: { notifiedMessages: notified } });
   // Xabar ketayotganda e'lon bekor bo'lgan yoki narxi o'zgargan bo'lishi mumkin
   if (now.status === "cancelled") await closeAdminMessages([now], "cancelled");
-  else if (now.status === "pending" && now.price !== listing.price) {
-    for (const n of notified) await editTelegramMessage(n.adminId, n.messageId, pendingListingText(now), buttons).catch(() => {});
+  else if (now.status === "pending" && (now.price !== listing.price || now.currency !== listing.currency)) {
+    for (const n of notified) await editTelegramMessage(n.adminId, n.messageId, pendingListingText(now), pendingListingButtons(now)).catch(() => {});
   }
 }

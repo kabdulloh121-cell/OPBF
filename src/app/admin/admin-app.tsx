@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { formatPrice } from "@/lib/format";
-import { parsePrice } from "@/lib/text";
-import { clearDiscount, deletePhone, loadAdmin, setPrice, setChannel, setHidden, setSold, setContact, setInstallment, setInstallments, type AdminData, type ShopFilter } from "./actions";
+import { formatMoney, moneyChoices, ownMoney, parseMoney, parseRate, priceText, usdToSom, type Money } from "@/lib/money";
+import { clearDiscount, deletePhone, loadAdmin, setPrice, setRate, setChannel, setHidden, setSold, setContact, setInstallment, setInstallments, type AdminData, type ShopFilter } from "./actions";
 import { InstallmentEditor } from "./installment-editor";
 import { TopModels } from "./top-models";
 
@@ -110,10 +110,15 @@ export function AdminApp() {
                 <p className="font-semibold">{p.name}</p>
                 <p className="mt-0.5 text-sm text-ink-soft">
                   {p.specs && `${p.specs} · `}
-                  {formatPrice(p.price)} so&apos;m · {!p.active ? "yashirin" : p.stock > 0 ? "sotuvda" : "sotilgan"}
+                  {priceText(p)} · {!p.active ? "yashirin" : p.stock > 0 ? "sotuvda" : "sotilgan"}
                 </p>
                 {data.shops.length > 0 && <p className="mt-0.5 text-sm font-bold text-accent">Do&apos;kon: {p.shop ?? "O'zimizniki"}</p>}
-                <PriceEditor key={p.price} price={p.price} onSave={(price) => run(() => setPrice(initData, p.id, price))} />
+                <PriceEditor
+                  key={formatMoney(ownMoney(p))}
+                  current={ownMoney(p)}
+                  rate={data.usdRate}
+                  onSave={(money) => run(() => setPrice(initData, p.id, money))}
+                />
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button className={btn} onClick={() => run(() => setSold(initData, p.id, p.stock > 0))}>
                     {p.stock > 0 ? "Sotildi" : "Yana sotuvda"}
@@ -152,6 +157,7 @@ export function AdminApp() {
       {tab === "settings" && (
         <section className="mt-4">
           <ContactEditor key={data.contact} initial={data.contact} onSave={(u) => run(() => setContact(initData, u))} />
+          <RateEditor key={data.usdRate} initial={data.usdRate} onSave={(rate) => run(() => setRate(initData, rate))} />
           <InstallmentEditor
             key={JSON.stringify(data.installments)}
             initial={data.installments}
@@ -178,31 +184,83 @@ function Stat({ label, value }: { label: string; value: number }) {
   );
 }
 
-function PriceEditor({ price, onSave }: { price: number; onSave: (price: number) => void }) {
+function PriceEditor({ current, rate, onSave }: { current: Money; rate: number | null; onSave: (money: Money) => void }) {
   const [value, setValue] = useState<string | null>(null);
   if (value === null) {
     return (
-      <button className={`${btn} mt-2`} onClick={() => setValue(formatPrice(price))}>
+      <button className={`${btn} mt-2`} onClick={() => setValue(formatMoney(current))}>
         Narxni o&apos;zgartirish
       </button>
     );
   }
-  const next = parsePrice(value);
+  const parsed = parseMoney(value);
+  const choices = parsed && "unclear" in parsed ? moneyChoices(parsed.unclear) : [];
+  const next = parsed && !("unclear" in parsed) ? parsed : null;
+  const noRate = next?.currency === "USD" && !rate;
+  const same = !!next && formatMoney(next) === formatMoney(current);
   return (
     <div className="mt-2">
       <label className="text-xs text-ink-soft">
-        Yangi narx, so&apos;m
+        Yangi narx, so&apos;m yoki $
         <input value={value} onChange={(e) => setValue(e.target.value)} autoFocus className="mt-1 h-12 w-full rounded-2xl pop bg-porcelain px-3 text-base text-ink" />
       </label>
-      <p className="mt-1 text-xs text-ink-soft">{next ? `${formatPrice(next)} so'm` : "Masalan: 8 600 000 yoki 8,6 mln"}</p>
+      {choices.length > 0 ? (
+        <div role="group" aria-label="Valyutani tanlang" className="mt-2">
+          <p className="text-sm font-semibold">Bu so&apos;mmi yoki dollarmi?</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {choices.map((m) => (
+              <button key={m.currency} className={btn} onClick={() => setValue(formatMoney(m))}>
+                {formatMoney(m)}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <p className="mt-1 text-xs text-ink-soft">
+          {noRate
+            ? "Avval «Sozlamalar» bo'limida dollar kursini kiriting."
+            : next
+              ? next.currency === "USD"
+                ? `${formatMoney(next)} ≈ ${formatPrice(usdToSom(next.value, rate!))} so'm`
+                : formatMoney(next)
+              : "Masalan: 8 600 000, 8,6 mln yoki 350$"}
+        </p>
+      )}
       <div className="mt-2 flex gap-2">
-        <button className={`${btnAccent} disabled:opacity-50`} disabled={!next || next === price} onClick={() => next && onSave(next)}>
+        <button className={`${btnAccent} disabled:opacity-50`} disabled={!next || noRate || same} onClick={() => next && onSave(next)}>
           Saqlash
         </button>
         <button className={btn} onClick={() => setValue(null)}>
           Bekor qilish
         </button>
       </div>
+    </div>
+  );
+}
+
+function RateEditor({ initial, onSave }: { initial: number | null; onSave: (rate: number) => void }) {
+  const [value, setValue] = useState(initial ? formatPrice(initial) : "");
+  const rate = parseRate(value);
+  return (
+    <div className="mt-6">
+      <label className="text-sm">
+        Dollar kursi: <b>{initial ? `1 $ = ${formatPrice(initial)} so'm` : "kiritilmagan"}</b>
+        <input
+          inputMode="numeric"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder="1 $ necha so'm (masalan: 12 100)"
+          className="mt-2 block h-12 w-full sm:max-w-md rounded-2xl pop bg-porcelain px-3 text-base"
+        />
+      </label>
+      <p className="mt-1 text-xs text-ink-soft">
+        {value && !rate ? "Kurs 5 000 va 50 000 so'm orasida bo'lishi kerak." : "Kurs o'zgarsa, dollarda qo'yilgan telefonlarning so'mdagi narxi ham yangilanadi."}
+      </p>
+      {rate && rate !== initial && (
+        <button className={`${btnAccent} mt-2`} onClick={() => onSave(rate)}>
+          Saqlash
+        </button>
+      )}
     </div>
   );
 }

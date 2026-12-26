@@ -1,6 +1,6 @@
 import type { Prisma } from "../generated/prisma/client";
-
-export const MAX_PRICE = 2_000_000_000;
+import { MAX_PRICE, type Money } from "./money";
+import { priceColumns } from "./usd";
 
 // Narx tushganda eski narx saqlanadi: Mini App'da ustidan chizilib, «Chegirma» belgisi bilan chiqadi.
 // Yarmidan ko'p tushsa, bu ko'proq xato yozilgan narxni tuzatish (nol ortiqcha bo'lgan): chegirma deb ko'rsatilmaydi.
@@ -9,10 +9,26 @@ export function nextOldPrice(current: { price: number; oldPrice: number | null }
   return current.price > price && current.price <= price * 2 ? current.price : null;
 }
 
-export async function changePrice(tx: Pick<Prisma.TransactionClient, "product">, id: string, price: number) {
-  const current = await tx.product.findUniqueOrThrow({ where: { id }, select: { price: true, oldPrice: true } });
-  return tx.product.update({ where: { id }, data: { price, oldPrice: nextOldPrice(current, price) }, include: { seller: true } });
+// Chegirma telefon narxlangan valyutada solishtiriladi. Valyuta almashsa (so'm -> dollar), chegirma ko'rsatilmaydi:
+// farq kursdan ham chiqishi mumkin
+export async function changePrice(tx: Prisma.TransactionClient, id: string, money: Money) {
+  const next = await priceColumns(tx, money);
+  const current = await tx.product.findUniqueOrThrow({
+    where: { id },
+    select: { price: true, oldPrice: true, priceUsd: true, oldPriceUsd: true },
+  });
+  let oldPrice: number | null = null;
+  let oldPriceUsd: number | null = null;
+  if (next.priceUsd === null) {
+    if (current.priceUsd === null) oldPrice = nextOldPrice(current, next.price);
+  } else if (current.priceUsd !== null) {
+    oldPriceUsd = nextOldPrice({ price: current.priceUsd, oldPrice: current.oldPriceUsd }, next.priceUsd);
+    if (oldPriceUsd) oldPrice = (await priceColumns(tx, { currency: "USD", value: oldPriceUsd })).price;
+  }
+  return tx.product.update({ where: { id }, data: { ...next, oldPrice, oldPriceUsd }, include: { seller: true } });
 }
+
+export const NO_DISCOUNT = { oldPrice: null, oldPriceUsd: null };
 
 // Katalogdagi narx oraliqlari (?price=...). from kirmaydi, to kiradi: chegaradagi narx ikki joyda chiqmasin
 export const PRICE_RANGES = [
