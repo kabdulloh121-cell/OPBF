@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { getBrands, getProducts, parseFilters } from "@/lib/products";
+import { PRICE_RANGES } from "@/lib/pricing";
 import { MoreProducts } from "./more-products";
 import { ProductCard } from "./product-card";
 import { SearchBox } from "./search-box";
@@ -29,12 +30,12 @@ export function Catalog({ basePath, searchParams }: { basePath: string; searchPa
 
 async function Results({ basePath, searchParams }: { basePath: string; searchParams: SearchParams }) {
   const sp = await searchParams;
-  const filters = parseFilters({ q: one(sp.q), brand: one(sp.brand), sort: one(sp.sort), condition: one(sp.condition) });
+  const filters = parseFilters({ q: one(sp.q), brand: one(sp.brand), sort: one(sp.sort), condition: one(sp.condition), price: one(sp.price) });
   const [{ products, total, hasMore }, brands] = await Promise.all([getProducts(filters), getBrands()]);
 
-  const href = (patch: Partial<Record<"q" | "brand" | "sort" | "condition", string | undefined>>) => {
+  const href = (patch: Partial<Record<"q" | "brand" | "sort" | "condition" | "price", string | undefined>>) => {
     const next = new URLSearchParams();
-    const merged = { q: filters.q, brand: filters.brand, sort: filters.sort, condition: filters.condition, ...patch };
+    const merged = { q: filters.q, brand: filters.brand, sort: filters.sort, condition: filters.condition, price: filters.price, ...patch };
     for (const [k, v] of Object.entries(merged)) if (v) next.set(k, v);
     const s = next.toString();
     return s ? `${basePath}?${s}` : basePath;
@@ -48,6 +49,12 @@ async function Results({ basePath, searchParams }: { basePath: string; searchPar
           <Chip key={b.brand} href={href({ brand: b.brand })} active={filters.brand?.toLowerCase() === b.brand.toLowerCase()}>
             {b.brand} <span className="opacity-60">{b.count}</span>
           </Chip>
+        ))}
+      </div>
+      <div className="-mx-4 mt-1 flex gap-2 no-scrollbar overflow-x-auto px-4 pb-1 sm:flex-wrap" aria-label="Narx">
+        <Chip href={href({ price: undefined })} active={!filters.price}>Har qanday narx</Chip>
+        {PRICE_RANGES.map((r) => (
+          <Chip key={r.key} href={href({ price: r.key })} active={filters.price === r.key}>{r.label}</Chip>
         ))}
       </div>
       <div className="-mx-4 mt-1 flex gap-4 no-scrollbar overflow-x-auto px-4 text-sm sm:flex-wrap">

@@ -3,8 +3,8 @@
 // Admin shu matnni nusxalab, serverdagi Claude Code (yoki shunga o'xshash AI) chatiga
 // tashlaydi — haqiqiy fayl/pm2 ishlarini O'SHA AI bajaradi, bu bot server fayllariga
 // umuman tegmaydi. EXTERNAL_API_SECRET ataylab bu yerga yozilMAYDI (Telegram orqali
-// maxfiy kalitni tarqatmaslik uchun) — AI uni to'g'ridan-to'g'ri serverdagi sukuna
-// .env faylidan o'zi o'qib oladi.
+// maxfiy kalitni tarqatmaslik uchun) — AI har bot uchun alohida kalitni serverning
+// o'zida yaratib, ikkala .env fayliga yozadi.
 export function buildNewBotPrompt({
   folder,
   token,
@@ -25,7 +25,7 @@ export function buildNewBotPrompt({
    ADMIN_IDS=${adminId}
    SHOP_ID=${shopId}
    SUKUNA_API_URL=http://127.0.0.1:3221
-   EXTERNAL_API_SECRET=<buni /root/vps/claudeweb/sukuna/.env faylidagi EXTERNAL_API_SECRET qiymatidan o'zing o'qib, AYNAN SHU qiymatni yoz>
+   EXTERNAL_API_SECRET=<"openssl rand -hex 32" bilan yangi kalit yarat. AYNAN SHU qiymatni /root/vps/claudeweb/sukuna/.env fayliga EXTERNAL_API_SECRET_${shopId}= qatori qilib ham yoz. Kalitni javobingda ko'rsatma>
 4. npm22 ci bilan o'rnat (better-sqlite3 qurilishida xato chiqsa, /tmp/node22-shim trikidan foydalan — "workspace/telefon savdo botlar/CLAUDE.md"da yozilgan).
 5. node22 --test test/*.test.js bilan tekshir — hammasi o'tishi kerak.
 6. pm2 start ecosystem.config.js bilan ishga tushir, pm2 save qil.

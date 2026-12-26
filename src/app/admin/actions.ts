@@ -6,6 +6,10 @@ import { verifyAdmin } from "@/lib/admin-auth";
 import { CONTACT_KEY, getContactUsername } from "@/lib/contact";
 import { checkTerms, getInstallmentTerms, INSTALLMENTS_KEY, type InstallmentTerm } from "@/lib/installments";
 import { deleteChannelPosts, markChannelPost } from "@/lib/channel";
+import { shopName } from "@/lib/external-shops";
+import { changePrice, MAX_PRICE } from "@/lib/pricing";
+import { searchProductIds } from "@/lib/search";
+import { imageIdFromUrl } from "@/lib/text";
 import { getSalesStats, recordSale, type SalesStats } from "@/lib/sales";
 
 // Har amal initData'ni qaytadan tekshiradi: kalit yo'q yoki admin emas bo'lsa hech narsa bajarilmaydi.
@@ -17,31 +21,50 @@ export type AdminData = {
   channelOn: boolean;
   contact: string;
   installments: InstallmentTerm[];
-  phones: { id: string; name: string; price: number; stock: number; active: boolean; installment: boolean }[];
+  phones: {
+    id: string;
+    name: string;
+    specs: string;
+    price: number;
+    oldPrice: number | null;
+    stock: number;
+    active: boolean;
+    installment: boolean;
+    shop: string | null; // null: do'kon-botdan emas, o'zimiz qo'shgan
+  }[];
+  shops: { id: number; name: string; count: number }[];
 };
 
 export async function checkAdmin(initData: string) {
   return verifyAdmin(initData);
 }
 
-export async function loadAdmin(initData: string, q: string): Promise<AdminData | null> {
+// shop: do'kon raqami, "own" (o'zimiz qo'shgan) yoki null (hammasi)
+export type ShopFilter = number | "own" | null;
+
+export async function loadAdmin(initData: string, q: string, shop: ShopFilter = null): Promise<AdminData | null> {
   if (!verifyAdmin(initData)) return null;
-  const term = q.trim().slice(0, 60);
+  const ids = await searchProductIds(db, q);
   const [counts, phones, channel, contact, installments, sales] = await Promise.all([
-    db.product.findMany({ select: { stock: true, active: true } }),
+    db.product.findMany({ select: { stock: true, active: true, externalShopId: true } }),
     db.product.findMany({
-      where: term
-        ? { OR: [{ name: { contains: term, mode: "insensitive" } }, { brand: { contains: term, mode: "insensitive" } }] }
-        : {},
+      where: {
+        ...(ids ? { id: { in: ids } } : {}),
+        ...(shop === "own" ? { externalShopId: null } : typeof shop === "number" ? { externalShopId: shop } : {}),
+      },
       orderBy: { createdAt: "desc" },
       take: 60,
-      select: { id: true, name: true, price: true, stock: true, active: true, installment: true },
+      select: {
+        id: true, name: true, storage: true, color: true, price: true, oldPrice: true, stock: true, active: true, installment: true, externalShopId: true,
+      },
     }),
     db.setting.findUnique({ where: { key: CHANNEL_KEY } }),
     getContactUsername(db),
     getInstallmentTerms(db),
     getSalesStats(db),
   ]);
+  const shopCounts = new Map<number, number>();
+  for (const { externalShopId: id } of counts) if (id !== null) shopCounts.set(id, (shopCounts.get(id) ?? 0) + 1);
   return {
     stats: {
       active: counts.filter((p) => p.active && p.stock > 0).length,
@@ -52,7 +75,12 @@ export async function loadAdmin(initData: string, q: string): Promise<AdminData 
     channelOn: channel?.value !== "off",
     contact: contact ?? "",
     installments,
-    phones,
+    phones: phones.map(({ externalShopId, storage, color, ...p }) => ({
+      ...p,
+      specs: [storage, color].filter(Boolean).join(", "),
+      shop: externalShopId === null ? null : shopName(externalShopId),
+    })),
+    shops: [...shopCounts].sort(([a], [b]) => a - b).map(([id, count]) => ({ id, name: shopName(id), count })),
   };
 }
 
@@ -70,6 +98,23 @@ export async function setSold(initData: string, id: string, sold: boolean) {
     return updated;
   });
   await markChannelPost(p, sold);
+  refresh();
+  return true;
+}
+
+// Narxni o'zgartiradi. Narx tushsa, eski narx «Chegirma» bo'lib ko'rinadi
+export async function setPrice(initData: string, id: string, price: number) {
+  if (!verifyAdmin(initData)) return false;
+  if (!Number.isInteger(price) || price < 1000 || price > MAX_PRICE) return false;
+  const p = await db.$transaction((tx) => changePrice(tx, id, price));
+  await markChannelPost(p, p.stock === 0);
+  refresh();
+  return true;
+}
+
+export async function clearDiscount(initData: string, id: string) {
+  if (!verifyAdmin(initData)) return false;
+  await db.product.update({ where: { id }, data: { oldPrice: null } });
   refresh();
   return true;
 }
@@ -94,6 +139,8 @@ export async function deletePhone(initData: string, id: string) {
   if (!p) return false;
   await deleteChannelPosts(p);
   await db.product.delete({ where: { id } });
+  const imageIds = p.images.map(imageIdFromUrl).filter((i): i is string => !!i);
+  if (imageIds.length) await db.image.deleteMany({ where: { id: { in: imageIds } } });
   refresh();
   return true;
 }

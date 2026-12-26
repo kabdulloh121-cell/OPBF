@@ -35,13 +35,15 @@ async function deleteChannelMessages(messageIds: number[]) {
 }
 
 export async function POST(req: Request) {
-  if (!validExternalSecret(req.headers.get("x-external-secret"))) {
+  const secret = req.headers.get("x-external-secret");
+  if (!validExternalSecret(secret)) {
     return Response.json({ error: "Ruxsat yo'q" }, { status: 403 });
   }
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return Response.json({ error: "Ma'lumot noto'g'ri", details: parsed.error.flatten() }, { status: 400 });
   }
+  if (!validExternalSecret(secret, parsed.data.shopId)) return Response.json({ error: "Ruxsat yo'q" }, { status: 403 });
   const { removed, cancelled } = await removeExternal(db, parsed.data);
   if (removed.length) {
     revalidateTag("products", { expire: 0 });

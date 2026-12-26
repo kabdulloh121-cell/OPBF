@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { formatPrice } from "@/lib/format";
-import { deletePhone, loadAdmin, setChannel, setHidden, setSold, setContact, setInstallment, setInstallments, type AdminData } from "./actions";
+import { parsePrice } from "@/lib/text";
+import { clearDiscount, deletePhone, loadAdmin, setPrice, setChannel, setHidden, setSold, setContact, setInstallment, setInstallments, type AdminData, type ShopFilter } from "./actions";
 import { InstallmentEditor } from "./installment-editor";
 import { TopModels } from "./top-models";
 
@@ -27,14 +28,15 @@ export function AdminApp() {
   const [data, setData] = useState<AdminData | null | undefined>(undefined);
   const [tab, setTab] = useState<Tab>("stats");
   const [q, setQ] = useState("");
+  const [shop, setShop] = useState<ShopFilter>(null);
   const [pending, start] = useTransition();
 
   const reload = useCallback(
     async (query: string) => {
       if (initData === null) return;
-      setData(await loadAdmin(initData, query));
+      setData(await loadAdmin(initData, query, shop));
     },
-    [initData],
+    [initData, shop],
   );
 
   useEffect(() => {
@@ -86,6 +88,17 @@ export function AdminApp() {
             placeholder="Telefon qidirish"
             className="h-12 w-full sm:max-w-md rounded-2xl pop bg-porcelain px-3 text-base"
           />
+          {data.shops.length > 0 && (
+            <div className="-mx-4 mt-3 flex gap-2 no-scrollbar overflow-x-auto px-4 pb-1 sm:flex-wrap" aria-label="Do'kon">
+              {([[null, "Hammasi"], ["own", "O'zimizniki"], ...data.shops.map((s) => [s.id, `${s.name} ${s.count}`])] as [ShopFilter, string][]).map(
+                ([key, label]) => (
+                  <button key={String(key)} aria-pressed={shop === key} className={shop === key ? btnAccent : btn} onClick={() => setShop(key)}>
+                    {label}
+                  </button>
+                ),
+              )}
+            </div>
+          )}
           {data.installments.length === 0 && data.phones.some((p) => p.installment) && (
             <p className="mt-3 text-sm text-ink-soft">
               Bo&apos;lib to&apos;lash hisobi hali ko&apos;rinmaydi: Sozlamalar bo&apos;limida muddat va foizlarni kiriting.
@@ -96,8 +109,11 @@ export function AdminApp() {
               <li key={p.id} className="pop rounded-2xl bg-porcelain p-3">
                 <p className="font-semibold">{p.name}</p>
                 <p className="mt-0.5 text-sm text-ink-soft">
+                  {p.specs && `${p.specs} · `}
                   {formatPrice(p.price)} so&apos;m · {!p.active ? "yashirin" : p.stock > 0 ? "sotuvda" : "sotilgan"}
                 </p>
+                {data.shops.length > 0 && <p className="mt-0.5 text-sm font-bold text-accent">Do&apos;kon: {p.shop ?? "O'zimizniki"}</p>}
+                <PriceEditor key={p.price} price={p.price} onSave={(price) => run(() => setPrice(initData, p.id, price))} />
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button className={btn} onClick={() => run(() => setSold(initData, p.id, p.stock > 0))}>
                     {p.stock > 0 ? "Sotildi" : "Yana sotuvda"}
@@ -112,6 +128,11 @@ export function AdminApp() {
                   >
                     Bo&apos;lib to&apos;lash: {p.installment ? "bor" : "yo'q"}
                   </button>
+                  {p.oldPrice !== null && p.oldPrice > p.price && (
+                    <button className={btn} onClick={() => run(() => clearDiscount(initData, p.id))}>
+                      Chegirmani olib tashlash
+                    </button>
+                  )}
                   <button
                     className={btn}
                     onClick={() => {
@@ -153,6 +174,35 @@ function Stat({ label, value }: { label: string; value: number }) {
     <div className="pop rounded-2xl bg-porcelain p-3">
       <p className="font-display text-2xl font-bold">{value}</p>
       <p className="text-sm text-ink-soft">{label}</p>
+    </div>
+  );
+}
+
+function PriceEditor({ price, onSave }: { price: number; onSave: (price: number) => void }) {
+  const [value, setValue] = useState<string | null>(null);
+  if (value === null) {
+    return (
+      <button className={`${btn} mt-2`} onClick={() => setValue(formatPrice(price))}>
+        Narxni o&apos;zgartirish
+      </button>
+    );
+  }
+  const next = parsePrice(value);
+  return (
+    <div className="mt-2">
+      <label className="text-xs text-ink-soft">
+        Yangi narx, so&apos;m
+        <input value={value} onChange={(e) => setValue(e.target.value)} autoFocus className="mt-1 h-12 w-full rounded-2xl pop bg-porcelain px-3 text-base text-ink" />
+      </label>
+      <p className="mt-1 text-xs text-ink-soft">{next ? `${formatPrice(next)} so'm` : "Masalan: 8 600 000 yoki 8,6 mln"}</p>
+      <div className="mt-2 flex gap-2">
+        <button className={`${btnAccent} disabled:opacity-50`} disabled={!next || next === price} onClick={() => next && onSave(next)}>
+          Saqlash
+        </button>
+        <button className={btn} onClick={() => setValue(null)}>
+          Bekor qilish
+        </button>
+      </div>
     </div>
   );
 }

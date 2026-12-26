@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
-import { acceptListing, markExternalSold, removeExternal, type NewListing } from "../src/lib/external-listings";
+import { nextOldPrice } from "../src/lib/pricing";
+import { searchProductIds, searchWords } from "../src/lib/search";
+import { acceptListing, markExternalSold, removeExternal, updateExternalPrice, type NewListing } from "../src/lib/external-listings";
 import { FakeTelegram } from "./fake-telegram";
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -430,4 +432,82 @@ test("do'kon telefonni olib tashlasa, telefon, rasmi va navbatdagi e'lon o'chadi
   await pressAndWait(`ext:approve:${next.id}`, /Mini App'ga qo'shildi/);
   assert.equal((await removeExternal(db, KEY)).removed.length, 1);
   assert.deepEqual([await db.product.count(), await db.image.count()], [0, 0]);
+});
+
+test("do'kon narxni o'zgartirsa, ustama saqlanadi va tushgan narx chegirma bo'lib ko'rinadi", async () => {
+  const listing = await sendNew();
+  const waiting = await updateExternalPrice(db, KEY, 9_000_000);
+  assert.ok(waiting.kind === "pending" && waiting.listings[0].price === 9_000_000);
+  await startBot();
+  await pressAndWait(`ext:approve:${listing.id}`, /narxi: 9 100 000/);
+
+  assert.equal((await updateExternalPrice(db, KEY, 9_000_000)).kind, "same");
+  const cheaper = await updateExternalPrice(db, KEY, 8_500_000);
+  assert.ok(cheaper.kind === "updated");
+  assert.deepEqual([cheaper.before, cheaper.product.price, cheaper.product.oldPrice], [9_100_000, 8_600_000, 9_100_000]);
+
+  await markExternalSold(db, KEY);
+  assert.equal((await updateExternalPrice(db, KEY, 8_000_000)).kind, "none");
+});
+
+test("admin narx yozayotganda do'kon narxni o'zgartirsa, e'lon eski narxga qarab joylanmaydi", async () => {
+  const listing = await sendNew({ markupMode: "manual", markupAmount: 0 });
+  await startBot();
+  await pressAndWait(`ext:approve:${listing.id}`, /Yakuniy narxni/);
+  await updateExternalPrice(db, KEY, 9_500_000);
+  const at = tg.calls.length;
+  tg.push(tg.text(ADMIN, "9 mln"));
+  await tg.waitFor(ADMIN, /narxni hozirgina o'zgartirdi/, at);
+  assert.equal(await db.product.count(), 0);
+});
+
+test("rad etilgan e'lonning rasmlari o'chadi", async () => {
+  const listing = await sendNew();
+  await startBot();
+  const at = tg.calls.length;
+  tg.push(tg.press(ADMIN, `ext:reject:${listing.id}`));
+  await tg.waitCount("answerCallbackQuery", 1, at);
+  assert.equal(await db.image.count(), 0);
+});
+
+test("botda narx tushirilsa, chegirma chiqadi va tugma bilan olib tashlanadi", async () => {
+  await addPhone("poco");
+  await db.product.update({ where: { id: "poco" }, data: { price: 5_000_000 } });
+  await startBot();
+  await pressAndWait("ed:price:poco", /Yangi narxni yozing/);
+  const at = tg.calls.length;
+  tg.push(tg.text(ADMIN, "4,5 mln"));
+  const card = await tg.waitFor(ADMIN, /chegirma, avval 5 000 000/, at);
+  assert.match(JSON.stringify(card.body.reply_markup), /disc:off:poco/);
+  await pressAndWait("disc:off:poco", /4 500 000 so'm\n/);
+  assert.equal((await db.product.findUniqueOrThrow({ where: { id: "poco" } })).oldPrice, null);
+});
+
+test("chegirma qoidasi: ko'tarilsa yo'qoladi, ortiqcha nol tuzatilsa chiqmaydi", () => {
+  assert.equal(nextOldPrice({ price: 100, oldPrice: null }, 90), 100);
+  assert.equal(nextOldPrice({ price: 90, oldPrice: 100 }, 80), 100);
+  assert.equal(nextOldPrice({ price: 90, oldPrice: 100 }, 95), 100);
+  assert.equal(nextOldPrice({ price: 90, oldPrice: 100 }, 100), null);
+  assert.equal(nextOldPrice({ price: 1000, oldPrice: null }, 100), null);
+});
+
+test("qidiruv so'zlarni alohida, xotira va rang bilan birga qidiradi", async () => {
+  assert.deepEqual(searchWords("iPhone13 256GB ko‘k"), ["iphone", "13", "256", "gb", "kok"]);
+  const phones: [string, string, string, string, string][] = [
+    ["a", "iPhone 13", "Apple", "256 GB", "Qora"],
+    ["b", "iPhone 11", "Apple", "128GB", "Oq"],
+    ["c", "Galaxy A55", "Samsung", "8/256 GB", "Ko'k"],
+  ];
+  for (const [id, name, brand, storage, color] of phones) {
+    await addPhone(id);
+    await db.product.update({ where: { id }, data: { name, brand, storage, color } });
+  }
+  const find = async (q: string) => (await searchProductIds(db, q))?.sort().join("");
+  assert.equal(await find("iphone 13 256"), "a");
+  assert.equal(await find("iphone13 qora"), "a");
+  assert.equal(await find("256gb"), "ac");
+  assert.equal(await find("iphone 12"), "", "«12» 128 GB ni topmasin");
+  assert.equal(await find("samsung a55 kok"), "c");
+  assert.equal(await find("nokia"), "");
+  assert.equal(await find(" .* "), undefined);
 });

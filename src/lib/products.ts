@@ -3,6 +3,8 @@ import { cacheLife, cacheTag } from "next/cache";
 import { db } from "./db";
 import { getContactUsername } from "./contact";
 import { getInstallmentTerms } from "./installments";
+import { PRICE_RANGES, type PriceRangeKey } from "./pricing";
+import { searchProductIds } from "./search";
 import type { Prisma } from "@/generated/prisma/client";
 
 export type ProductFilters = {
@@ -10,6 +12,7 @@ export type ProductFilters = {
   brand?: string;
   sort?: "new" | "cheap" | "expensive";
   condition?: "NEW" | "USED";
+  price?: PriceRangeKey;
 };
 
 const cardSelect = {
@@ -29,17 +32,16 @@ const cardSelect = {
 export type ProductCard = Prisma.ProductGetPayload<{ select: typeof cardSelect }>;
 
 // Faol telefonlar ko'rinadi
-function baseWhere(filters: ProductFilters): Prisma.ProductWhereInput {
+async function baseWhere(filters: ProductFilters): Promise<Prisma.ProductWhereInput> {
   const where: Prisma.ProductWhereInput = { active: true };
   if (filters.brand) where.brand = { equals: filters.brand, mode: "insensitive" };
   if (filters.condition) where.condition = filters.condition;
   if (filters.q) {
-    where.OR = [
-      { name: { contains: filters.q, mode: "insensitive" } },
-      { brand: { contains: filters.q, mode: "insensitive" } },
-      { color: { contains: filters.q, mode: "insensitive" } },
-    ];
+    const ids = await searchProductIds(db, filters.q);
+    if (ids) where.id = { in: ids };
   }
+  const range = PRICE_RANGES.find((r) => r.key === filters.price);
+  if (range) where.price = { gt: range.from, lte: range.to };
   return where;
 }
 
@@ -50,6 +52,7 @@ export function parseFilters(raw: Partial<Record<keyof ProductFilters, string | 
     brand: raw.brand || undefined,
     sort: (["new", "cheap", "expensive"] as const).find((s) => s === raw.sort),
     condition: (["NEW", "USED"] as const).find((c) => c === raw.condition),
+    price: PRICE_RANGES.find((r) => r.key === raw.price)?.key,
   };
 }
 
@@ -67,13 +70,25 @@ export async function getProducts(filters: ProductFilters = {}, page = 1) {
       ? [{ price: "asc" }, { id: "desc" }]
       : filters.sort === "expensive"
         ? [{ price: "desc" }, { id: "desc" }]
-        : [{ stock: "desc" }, { createdAt: "desc" }, { id: "desc" }];
+        : [{ createdAt: "desc" }, { id: "desc" }];
 
-  const where = baseWhere(filters);
-  const [total, products] = await Promise.all([
-    db.product.count({ where }),
-    db.product.findMany({ where, orderBy, select: cardSelect, skip: (page - 1) * PAGE_SIZE, take: PAGE_SIZE }),
-  ]);
+  const where = await baseWhere(filters);
+  const available = { ...where, stock: { gt: 0 } };
+  const [total, onSale] = await Promise.all([db.product.count({ where }), db.product.count({ where: available })]);
+
+  // Har qanday tartibda avval sotuvdagilar, keyin sotilganlar
+  const skip = (page - 1) * PAGE_SIZE;
+  const products = await db.product.findMany({ where: available, orderBy, select: cardSelect, skip, take: PAGE_SIZE });
+  if (products.length < PAGE_SIZE) {
+    const sold = await db.product.findMany({
+      where: { ...where, stock: { lte: 0 } },
+      orderBy,
+      select: cardSelect,
+      skip: Math.max(0, skip - onSale),
+      take: PAGE_SIZE - products.length,
+    });
+    products.push(...sold);
+  }
   return { products, total, hasMore: page * PAGE_SIZE < total };
 }
 
@@ -83,7 +98,7 @@ export async function getBrands() {
   cacheLife("hours");
   const rows = await db.product.groupBy({
     by: ["brand"],
-    where: baseWhere({}),
+    where: await baseWhere({}),
     _count: { _all: true },
     orderBy: { brand: "asc" },
   });

@@ -3,6 +3,7 @@
 //
 // Diqqat: bu faylni ham Next.js, ham bot (tsx) import qiladi, shuning uchun "server-only" yo'q.
 import type { ExternalListing, Prisma, PrismaClient, Product } from "../generated/prisma/client";
+import { changePrice, MAX_PRICE } from "./pricing";
 import { recordSale } from "./sales";
 import { imageIdFromUrl } from "./text";
 
@@ -107,5 +108,24 @@ export function removeExternal(db: PrismaClient, key: ExternalKey) {
       await deleteImages(tx, productImageIds(removed));
     }
     return { removed, cancelled };
+  });
+}
+
+// Do'kon narxni o'zgartirdi (price: do'konning o'z narxi). Sotuvdagi telefonda ustama so'mda o'zgarmay qoladi,
+// shuning uchun admin qo'lda qo'ygan ustama ham saqlanadi. Navbatdagi e'londa faqat narx almashadi
+export function updateExternalPrice(db: PrismaClient, key: ExternalKey, price: number) {
+  return db.$transaction(async (tx) => {
+    await lockExternalPhone(tx, key);
+    const pendingWhere = { shopId: key.shopId, externalPhoneId: key.externalPhoneId, status: "pending" };
+    const changed = await tx.externalListing.updateMany({ where: { ...pendingWhere, price: { not: price } }, data: { price } });
+    if (changed.count) return { kind: "pending" as const, listings: await tx.externalListing.findMany({ where: pendingWhere }) };
+
+    const current = await tx.product.findFirst({ where: onSale(key), orderBy: { createdAt: "desc" } });
+    const listing = current && (await tx.externalListing.findFirst({ where: { productId: current.id } }));
+    if (!current || !listing) return { kind: "none" as const };
+    const next = price + current.price - listing.price;
+    if (listing.price === price || next <= 0 || next > MAX_PRICE) return { kind: "same" as const };
+    await tx.externalListing.update({ where: { id: listing.id }, data: { price } });
+    return { kind: "updated" as const, product: await changePrice(tx, current.id, next), before: current.price, shopName: listing.shopName };
   });
 }
