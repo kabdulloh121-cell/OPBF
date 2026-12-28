@@ -13,8 +13,8 @@ Sotuvchilar va do'konlar yo'q: hamma telefonni bitta superadmin sotadi. Xaridor 
 
 ## Qanday ishlaydi
 
-1. Superadmin **➕ Yangi telefon** orqali rasm, nom, narx va boshqalarni kiritadi. Telefon Mini App'ga qo'shiladi va (yoqilgan bo'lsa) umumiy kanalga e'lon tushadi.
-2. Kanaldagi e'londa **«📲 Mini App'da ochish»** va **«✉️ Sotuvchiga yozish»** tugmalari bor.
+1. Superadmin **➕ Yangi e'lon** orqali e'lon to'ldiradi (savollari va kanaldagi ko'rinishi do'kon botlari bilan bir xil). Telefon Mini App'ga qo'shiladi va (yoqilgan bo'lsa) umumiy kanalga e'lon tushadi.
+2. Kanalga birinchi rasm va **«🛒 Olaman»** tugmasi chiqadi. Tugma Mini App'da shu telefon sahifasini ochadi: hamma rasmlar va «Sotuvchiga yozish» shu yerda.
 3. Mini App'da xaridor telefon sahifasidagi **«Sotuvchiga yozish»** ni bossa, aloqa username'ining Telegram chati ochiladi.
 
 **Aloqa username'i**: ⚙️ Boshqaruv → «Aloqa username'ini o'zgartirish». O'zgarsa, Mini App va kanaldagi e'lonlar yangilanadi (kanalda sekin, fonda). Kiritilmagan bo'lsa, telefon egasining eski username'i ishlatiladi (eski ma'lumotlar buzilmaydi).
@@ -25,7 +25,15 @@ Superadmin huquqi faqat `TELEGRAM_ADMIN_IDS` dan olinadi: ID ro'yxatdan olib tas
 
 Mini App → Admin → Sozlamalar → «Bo'lib to'lash shartlari»: har muddat (oy) uchun ustama foizini kiriting. Bu shartlar bo'lib to'lash yoqilgan hamma telefonga bir xil.
 
-Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: yangi telefon qo'shganda bot so'raydi (shartlar kiritilgan bo'lsa), keyin esa botdagi 📋 Ro'yxat yoki Admin → Telefonlar orqali. Hisoblagich faqat hisoblaydi, to'lov qabul qilmaydi.
+Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: «Tezkor» e'londa bot so'raydi, keyin esa botdagi 📋 Ro'yxat yoki Admin → Telefonlar orqali. Hisoblagich faqat hisoblaydi, to'lov qabul qilmaydi.
+
+## Yangi e'lon
+
+- **✍️ Qo'lda**: rasm → model → post matni → narx → tannarx. Menyusiz rasm yuborilsa, shu usul boshlanadi.
+- **📱 Tezkor**: iOS yoki Android → rasm → xotira, RAM, holat, komplekt, IMEI va h.k. Savollar `bot/listing-fields.ts` da, do'kon botlaridan (`dokon-botlar`) olingan: u yerda o'zgarsa, bu yerda ham yangilang.
+- Tannarx alohida jadvalda (`ProductCost`), faqat botda adminga ko'rinadi. Kanalga va Mini App'ga chiqmaydi.
+- **📝 Post sozlamalari** (📣 Kanalga e'lon ichida va e'lonni ko'rib chiqishda): har post oxiridagi do'kon nomi, username va telefon.
+- Kanal ulangan bo'lsa, 1024 belgidan uzun post joylanmaydi (Telegram chegarasi).
 
 ## Dollar narxi
 
@@ -84,7 +92,7 @@ Tugmalar xabar yozish maydoni ostidagi panelda turadi. E'lon to'ldirilayotganda 
 
 | Tugma / buyruq | Kimga | Nima qiladi |
 | --- | --- | --- |
-| ➕ Yangi telefon, `/yangi` | superadmin | Rasm → nom → brend → narx → xotira → rang → holat → tavsif → bo'lib to'lash → ko'rib chiqish → **E'lon qilish** |
+| ➕ Yangi e'lon, `/yangi` | superadmin | Qo'lda yoki Tezkor → rasm → savollar → ko'rib chiqish → **Kanalga joylash** |
 | 📋 Ro'yxat, `/royxat` | superadmin | Oxirgi 20 ta telefon: **Narxini o'zgartirish**, **Tavsifini o'zgartirish**, **Bo'lib to'lashni yoqish/o'chirish**, **Sotildi**, **Yana sotuvda**, **O'chirish** (kanal e'loni ham yangilanadi) |
 | ⚙️ Boshqaruv | superadmin | Aloqa username'i va dollar kursi |
 | 📣 Kanalga e'lon | superadmin | Kanal ulash yoki almashtirish, e'lonni yoqish/o'chirish |

@@ -1,0 +1,27 @@
+// Botdagi savol-javobda yig'ilgan, Product'da alohida ustuni yo'q ma'lumotlar (Product.details).
+// Kanal e'loni ham, Mini App'dagi telefon sahifasi ham shundan foydalanadi.
+export type Platform = "ios" | "android";
+
+export type ListingDetails = {
+  platform?: Platform; // savol-javob bilan to'ldirilgan; yo'q bo'lsa, matnni admin o'zi yozgan
+  battery_condition?: string | null;
+  condition?: string | null; // "Ideal 10/10" kabi aniq holat; Product.condition faqat yangi yoki ishlatilgan
+  repaired?: string | null;
+  repaired_detail?: string | null;
+  faceid?: string | null;
+  truetone?: string | null;
+  fingerprint?: string | null;
+  kit?: string | null;
+  kit_detail?: string | null;
+  imei_registered?: string | null;
+  installment?: string | null; // savolga javob berilganmi; hozirgi holat Product.installment'da
+  delivery?: string | null;
+};
+
+const withDetail = (value: string, detail?: string | null) => (detail ? `${value} (${detail})` : value);
+
+export const repairedText = (d: ListingDetails) => (d.repaired ? withDetail(d.repaired, d.repaired_detail) : null);
+export const kitText = (d: ListingDetails) => (d.kit ? withDetail(d.kit, d.kit_detail) : null);
+export const imeiText = (d: ListingDetails) =>
+  d.imei_registered ? (d.imei_registered === "Ha" ? "✅ Ro'yxatdan o'tgan" : "❌ Ro'yxatdan o'tmagan") : null;
+export const batteryText = (battery: string | null | undefined, d: ListingDetails) => [battery, d.battery_condition].filter(Boolean).join(", ") || null;

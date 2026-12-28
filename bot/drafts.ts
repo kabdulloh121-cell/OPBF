@@ -1,22 +1,18 @@
 // Botda boshlangan e'lonlar. Tez ishlashi uchun xotirada, bot qayta ishga tushganda yo'qolmasligi uchun bazada ham turadi.
 import type { Prisma, PrismaClient } from "../src/generated/prisma/client";
-
-export type Step = "photos" | "name" | "brand" | "price" | "storage" | "color" | "condition" | "description" | "installment" | "confirm";
-export const ORDER: Step[] = ["photos", "name", "brand", "price", "storage", "color", "condition", "description", "installment", "confirm"];
+import type { Platform } from "../src/lib/listing-details";
+import type { Money } from "../src/lib/money";
+import type { Answers } from "./listing-fields";
 
 export type Draft = {
-  step: Step;
+  step: string; // "photos", savol kaliti (bot/listing-fields.ts) yoki "confirm"
   editing: boolean; // bitta maydonni tahrirlayapti: javobdan keyin tasdiqlashga qaytadi
+  platform?: Platform; // savol-javob turi; yo'q bo'lsa, post matnini admin o'zi yozadi
   photos: string[]; // Telegram file_id
-  name?: string;
-  brand?: string;
+  answers: Answers; // narx va tannarxdan boshqa javoblar; null: o'tkazib yuborilgan
   price?: number; // so'mda
   priceUsd?: number | null; // narx dollarda qo'yilgan bo'lsa; price shundan hisoblanadi
-  storage?: string | null;
-  color?: string | null;
-  condition?: "NEW" | "USED";
-  description?: string | null;
-  installment?: boolean;
+  cost?: Money;
   photoTimer?: ReturnType<typeof setTimeout>;
   publishing?: boolean;
   productId: string; // telefonning bazadagi id'si, e'lon boshlanganda tanlanadi: qayta urinish ikkinchi telefon yaratmaydi
@@ -88,7 +84,8 @@ export class DraftStore {
     for (const row of await this.db.botDraft.findMany()) {
       const uid = Number(row.telegramId);
       const { photosPending, publishing, ...draft } = row.data as unknown as Draft & { photosPending?: boolean };
-      if (!allowed.has(uid) || !ORDER.includes(draft.step) || !Array.isArray(draft.photos)) continue;
+      // answers yo'q: bot yangilanishidan oldingi savollar bilan boshlangan e'lon, davom ettirib bo'lmaydi
+      if (!allowed.has(uid) || !draft.answers || !Array.isArray(draft.photos)) continue;
       this.drafts.set(uid, draft);
       this.saved.set(uid, JSON.stringify(row.data));
       restored.push({ uid, draft, interrupted: publishing ? "publishing" : photosPending ? "photos" : null });

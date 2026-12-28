@@ -4,8 +4,8 @@ import { db } from "@/lib/db";
 import { getChannel } from "@/lib/channel-config";
 import { validExternalSecret } from "@/lib/external-auth";
 import { markExternalSold } from "@/lib/external-listings";
-import { buildCaption, channelButtons, miniAppLink } from "@/lib/channel-post";
-import { getContactUsername } from "@/lib/contact";
+import { channelPost, miniAppLink } from "@/lib/channel-post";
+import { getFooter } from "@/lib/contact";
 import { editTelegramCaption } from "@/lib/telegram-notify";
 import { closeAdminMessages } from "@/lib/external-pending";
 
@@ -43,13 +43,12 @@ export async function POST(req: Request) {
   const { sold, cancelled, soldBefore } = await markExternalSold(db, parsed.data);
   if (sold.length) {
     revalidateTag("products", { expire: 0 });
-    const [setting, channel] = await Promise.all([getContactUsername(db), getChannel(db)]);
+    const channel = await getChannel(db);
     for (const p of sold) {
       if (!channel || !p.telegramMessageIds[0]) continue;
-      const contact = setting ?? p.seller.username;
-      const caption = buildCaption(p, { sellerUsername: contact, appUrl: productLink(p.slug) ?? undefined, sold: true });
-      const markup = p.telegramMessageIds.length === 1 ? channelButtons(productLink(p.slug), contact, true) : undefined;
-      await editTelegramCaption(channel.id, p.telegramMessageIds[0], caption, markup?.inline_keyboard);
+      const footer = await getFooter(db, p.seller.username);
+      const { caption, reply_markup } = channelPost(p, { footer, appUrl: productLink(p.slug), sold: true });
+      await editTelegramCaption(channel.id, p.telegramMessageIds[0], caption, reply_markup?.inline_keyboard);
     }
   }
   await closeAdminMessages(cancelled, "cancelled");

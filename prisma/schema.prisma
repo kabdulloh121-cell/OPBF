@@ -100,6 +100,9 @@ model Product {
   // O'sha do'konning o'z bazasidagi telefon ID'si — "Sotildi" xabari kelganda shu
   // (externalShopId, externalPhoneId) juftligi orqali aynan shu Product topiladi.
   externalPhoneId  Int?
+  // Botdagi savol-javobdan qolgan ma'lumotlar (Face ID, komplekt, IMEI...): src/lib/listing-details.ts dagi ListingDetails
+  details     Json?
+  cost        ProductCost?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -107,6 +110,14 @@ model Product {
   @@index([sellerId, active])
   @@index([active, createdAt])
   @@index([externalShopId, externalPhoneId])
+}
+
+// Tannarx: faqat botda adminga ko'rinadi. Mini App so'rovlariga adashib qo'shilib ketmasligi uchun alohida jadvalda
+model ProductCost {
+  productId String  @id
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  value     Int
+  currency  String // "UZS" | "USD"
 }
 
 // 7 ta mustaqil do'kon-botdan (telefon savdo botlari oilasi) API orqali kelgan, hali

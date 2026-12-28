@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getInstallments, getProductBySlug, getRelatedProducts } from "@/lib/products";
 import { conditionLabels } from "@/lib/format";
+import { batteryText, imeiText, kitText, repairedText, type ListingDetails } from "@/lib/listing-details";
 import { sellerChatUrl } from "@/lib/telegram";
 import { BackButton } from "@/components/back-button";
 import { Gallery } from "@/components/gallery";
@@ -35,16 +36,25 @@ async function ProductDetails({ params }: { params: Params }) {
   const [related, terms] = await Promise.all([getRelatedProducts(product.brand, product.id), getInstallments()]);
   const inStock = product.stock > 0;
 
+  const details = (product.details ?? {}) as ListingDetails;
+
   const specs: [string, string | null][] = [
     ["Brend", product.brand],
     ["Xotira", product.storage],
     ["Operativ xotira", product.ram],
     ["Rang", product.color],
-    ["Holati", conditionLabels[product.condition]],
+    ["Holati", details.condition ?? conditionLabels[product.condition]],
     ["Ekran", product.screen],
     ["Kamera", product.camera],
-    ["Batareya", product.battery],
+    ["Batareya", batteryText(product.battery, details)],
     ["Protsessor", product.processor],
+    ["Ta'mirlangan", repairedText(details)],
+    ["Face ID", details.faceid ?? null],
+    ["True Tone", details.truetone ?? null],
+    ["Barmoq izi", details.fingerprint ?? null],
+    ["Komplekt", kitText(details)],
+    ["IMEI", imeiText(details)],
+    ["Yetkazib berish", details.delivery ?? null],
   ];
 
   const message = `Salom! ${product.name}${product.storage ? ` ${product.storage}` : ""}${product.color ? `, ${product.color}` : ""} haqida so'ramoqchi edim.`;
