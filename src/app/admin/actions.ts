@@ -137,7 +137,8 @@ export async function setHidden(initData: string, id: string, hidden: boolean) {
 
 export async function setInstallment(initData: string, id: string, on: boolean) {
   if (!verifyAdmin(initData)) return false;
-  await db.product.update({ where: { id }, data: { installment: on } });
+  const p = await db.product.update({ where: { id }, data: { installment: on }, include: { seller: { select: { username: true } } } });
+  await markChannelPost(p, p.stock === 0);
   refresh();
   return true;
 }

@@ -67,18 +67,16 @@ async function fillDraft(uid: number, name: string, photos: string[]) {
     tg.push(update);
     await tg.waitFor(uid, expect, at);
   };
-  await step(tg.text(uid, "/yangi"), /rasmlarini yuboring/);
+  await step(tg.text(uid, "/yangi"), /Qanday to'ldiramiz/);
+  await step(tg.press(uid, "w:mode:manual"), /1\/5\. Telefon rasmini yuboring/);
   at = tg.calls.length;
   tg.push(...photos.map((p) => tg.photo(uid, p)));
   await tg.waitFor(uid, new RegExp(`${photos.length} ta rasm qabul`), at);
-  await step(tg.press(uid, "w:photos-done"), /nomini yozing/);
-  await step(tg.text(uid, name), /Brendini/);
-  await step(tg.press(uid, "w:brand:Apple"), /Narxini/);
-  await step(tg.text(uid, "5 mln"), /Xotirasi/);
-  await step(tg.press(uid, "w:skip"), /Rangini/);
-  await step(tg.press(uid, "w:skip"), /Holati/);
-  await step(tg.press(uid, "w:cond:NEW"), /Qo'shimcha/);
-  await step(tg.press(uid, "w:skip"), /Tasdiqlaysizmi/);
+  await step(tg.press(uid, "w:photos-done"), /2\/5\. Telefon modelini yozing/);
+  await step(tg.text(uid, name), /3\/5\..*o'zingiz yozing/);
+  await step(tg.text(uid, "Zo'r telefon"), /4\/5\..*Sotuv narxi/);
+  await step(tg.text(uid, "5 mln"), /5\/5\..*Tannarx/);
+  await step(tg.text(uid, "4,5 mln"), /joylaymi\?/);
 }
 
 async function imageNames(images: string[]) {
@@ -133,7 +131,7 @@ test("bir admin rasm yuklayotganda xaridor kutib qolmaydi", async () => {
 
 test("albom rasmlari va bitta odamning xabarlari tartibini saqlaydi", async () => {
   await startBot();
-  const photos = Array.from({ length: 10 }, (_, i) => `r${i}`);
+  const photos = Array.from({ length: 5 }, (_, i) => `r${i}`);
   await fillDraft(ADMIN, "Galaxy S24", photos);
   // Joylash va undan keyingi buyruq bir vaqtda keladi: buyruq joylash tugaganidan keyin bajariladi
   tg.fileDelayMs = 50;
@@ -143,7 +141,7 @@ test("albom rasmlari va bitta odamning xabarlari tartibini saqlaydi", async () =
   assert.match(JSON.stringify(list.body.reply_markup), /Galaxy S24/);
   const [p] = await db.product.findMany();
   assert.deepEqual(await imageNames(p.images), photos);
-  assert.equal(p.telegramMessageIds.length, 10);
+  assert.equal(p.telegramMessageIds.length, 1); // kanalga faqat birinchi rasm, tugma bilan
   assert.equal(await db.botDraft.count(), 0);
 });
 
@@ -154,18 +152,18 @@ test("chala e'lon bot to'satdan o'chib qayta yonganda davom etadi", async () => 
   await tg.waitFor(ADMIN, /2 ta rasm qabul/, at);
   at = tg.calls.length;
   tg.push(tg.press(ADMIN, "w:photos-done"));
-  await tg.waitFor(ADMIN, /nomini yozing/, at);
+  await tg.waitFor(ADMIN, /modelini yozing/, at);
   await new Promise((r) => setTimeout(r, 200));
   await stopBot("SIGKILL");
   await startBot();
   at = tg.calls.length;
   tg.push(tg.text(ADMIN, "Pixel 8"));
-  await tg.waitFor(ADMIN, /Brendini/, at);
+  await tg.waitFor(ADMIN, /o'zingiz yozing/, at);
   const row = await db.botDraft.findUniqueOrThrow({ where: { telegramId: BigInt(ADMIN) } });
   assert.deepEqual((row.data as { photos: string[] }).photos, ["x1", "x2"]);
 });
 
-test("rasm qabul qilinayotganda o'chsa, «Tayyor» tugmasi qayta yuboriladi", async () => {
+test("rasm qabul qilinayotganda o'chsa, «Davom etish» tugmasi qayta yuboriladi", async () => {
   await startBot();
   tg.push(tg.photo(ADMIN, "y1"));
   for (let i = 0; i < 100 && !(await db.botDraft.count()); i++) await new Promise((r) => setTimeout(r, 10));
@@ -193,7 +191,7 @@ test("joylash uzilib qolsa, qayta urinish bitta telefon yaratadi", async () => {
 test("telefon bazaga yozilib, kanalga chiqmay qolgan bo'lsa, ikkinchi telefon yaratilmaydi", async () => {
   await db.member.create({ data: { telegramId: BigInt(ADMIN) } });
   await db.product.create({ data: { id: "tayyor", slug: "poco", name: "Poco", brand: "Xiaomi", price: 2000, sellerId: BigInt(ADMIN), stock: 1 } });
-  const data = { step: "confirm", editing: false, photos: ["k1"], name: "Poco", brand: "Xiaomi", price: 2000, productId: "tayyor", publishing: true };
+  const data = { step: "confirm", editing: false, photos: ["k1"], answers: { model: "Poco" }, price: 2000, productId: "tayyor", publishing: true };
   await db.botDraft.create({ data: { telegramId: BigInt(ADMIN), data } });
   const at = await startBot();
   await tg.waitFor(ADMIN, /kanal e'loni yakunlanmay/, at);
@@ -205,7 +203,7 @@ test("telefon bazaga yozilib, kanalga chiqmay qolgan bo'lsa, ikkinchi telefon ya
 
 test("«bo'lib to'lash» javobi restartdan keyin ham saqlanadi", async () => {
   await db.member.create({ data: { telegramId: BigInt(ADMIN) } });
-  const data = { step: "confirm", editing: false, photos: ["b1"], name: "Vivo Y36", brand: "Vivo", price: 2000, installment: true, productId: "bolib" };
+  const data = { step: "confirm", editing: false, photos: ["b1"], platform: "android", answers: { model: "Vivo Y36", installment: "Bor" }, price: 2000, productId: "bolib" };
   await db.botDraft.create({ data: { telegramId: BigInt(ADMIN), data } });
   await startBot();
   const at = tg.calls.length;
@@ -244,7 +242,7 @@ test("bir admin narxni, ikkinchisi «Sotildi»ni bir vaqtda bossa, kanalda oxirg
   await tg.waitCount("editMessageCaption", 2, at);
   await tg.waitFor(ADMIN2, /SOTILDI/, at);
   assert.match(tg.captions.get(77)!, /SOTILDI/);
-  assert.match(tg.captions.get(77)!, /3 000 000/);
+  assert.equal((await db.product.findUniqueOrThrow({ where: { id: "poco" } })).price, 3_000_000);
 });
 
 const panel = (c: { body: Record<string, unknown> }) =>
@@ -258,7 +256,7 @@ test("pastki panel: admin hamma tugmani, e'lon paytida faqat bekor qilishni, xar
     return tg.waitFor(uid, expect, at);
   };
   const menu = [
-    ["➕ Yangi telefon", "📋 Ro'yxat"],
+    ["➕ Yangi e'lon", "📋 Ro'yxat"],
     ["⚙️ Boshqaruv", "ℹ️ Yordam"],
     ["📣 Kanalga e'lon", "✉️ Aloqa"],
     ["📨 Kutilayotgan e'lonlar"],
@@ -268,7 +266,9 @@ test("pastki panel: admin hamma tugmani, e'lon paytida faqat bekor qilishni, xar
   assert.deepEqual(panel(await send(ADMIN, "/start", /Salom/)), menu);
   assert.deepEqual(panel(await send(ADMIN, "ℹ️ Yordam", /Salom/)), menu);
   assert.match(JSON.stringify((await send(ADMIN, "🛍 Mini App", /ochish uchun/)).body.reply_markup), /inline_keyboard.*web_app/);
-  assert.deepEqual(panel(await send(ADMIN, "➕ Yangi telefon", /rasmlarini yuboring/)), [["❌ Bekor qilish"]]);
+  await send(ADMIN, "➕ Yangi telefon", /Qanday to'ldiramiz/); // eski panel tugmasi ham ishlaydi
+  await send(ADMIN, "➕ Yangi e'lon", /Qanday to'ldiramiz/);
+  assert.deepEqual(panel(await say(ADMIN, tg.press(ADMIN, "w:mode:ios"), /rasmini yuboring/)), [["❌ Bekor qilish"]]);
   assert.deepEqual(panel(await send(ADMIN, "❌ Bekor qilish", /^Bekor qilindi/)), menu);
   assert.equal(await db.botDraft.count(), 0);
   await send(ADMIN, "⚙️ Boshqaruv", /Boshqaruv/);
@@ -302,7 +302,7 @@ test("kanal botning o'zida ulanadi va e'lon shu kanalga tushadi", async () => {
 
   tg.botRights = ALL_RIGHTS;
   const done = await say(ADMIN, tg.press(ADMIN, "ch:try:-100777"), /Phone Bazaar.*ulandi/);
-  assert.equal(panel(done)[0][0], "➕ Yangi telefon");
+  assert.equal(panel(done)[0][0], "➕ Yangi e'lon");
   await fillDraft(ADMIN, "iPhone 15", ["k1"]);
   const at = tg.calls.length;
   await say(ADMIN, tg.press(ADMIN, "w:pub"), /Kanalga joylandi/);
@@ -346,7 +346,7 @@ test("«Kanalga e'lon» faqat kanalni, «Boshqaruv» faqat aloqa va kursni ko'rs
   const isOn = async () => (await db.setting.findUnique({ where: { key: "channelPosting" } }))?.value !== "off";
   const buttons = (c: { body: Record<string, unknown> }) => JSON.stringify(c.body.reply_markup).match(/"callback_data":"[^"]+"/g)?.map((s) => s.slice(17, -1));
   const channel = await say(ADMIN, tg.text(ADMIN, "📣 Kanalga e'lon"), /Phone Bazaar/);
-  assert.deepEqual(buttons(channel), ["ch:off", "ch:connect"]);
+  assert.deepEqual(buttons(channel), ["ch:off", "ch:connect", "ps:menu"]);
   assert.equal(await isOn(), true, "tugmani bosishning o'zi e'lonni o'chirmaydi");
   const admin = await say(ADMIN, tg.text(ADMIN, "⚙️ Boshqaruv"), /Boshqaruv/);
   assert.deepEqual(buttons(admin), ["ad:un", "ad:rate"]);
@@ -410,7 +410,7 @@ test("oddiy to'xtatishda boshlangan joylash oxirigacha bajariladi", async () => 
   bot!.kill("SIGTERM"); // signal ikki marta kelishi mumkin
   assert.equal(await stopBot("SIGTERM"), 0);
   const [p] = await db.product.findMany();
-  assert.equal(p.telegramMessageIds.length, 2);
+  assert.equal(p.telegramMessageIds.length, 1);
   assert.equal(await db.botDraft.count(), 0);
 });
 
@@ -422,6 +422,116 @@ test("ikki admin bir vaqtda bir xil telefon qo'shsa, ikkalasi ham joylanadi", as
   await Promise.all([ADMIN, ADMIN2].map((u) => tg.waitFor(u, /Mini App'ga qo'shildi/, at)));
   const slugs = (await db.product.findMany()).map((p) => p.slug).sort();
   assert.deepEqual(slugs, ["iphone-13", "iphone-13-2"]);
+});
+
+// Savollarga ketma-ket javob beradi: [javob, keyingi savol]. "=" bilan boshlansa, tugma bosiladi
+async function answerAll(steps: [string, RegExp][]) {
+  for (const [answer, expect] of steps) await say(ADMIN, answer.startsWith("=") ? tg.press(ADMIN, answer.slice(1)) : tg.text(ADMIN, answer), expect);
+}
+
+const IPHONE: [string, RegExp][] = [
+  ["=w:mode:smart", /Qaysi turi/],
+  ["=w:mode:ios", /1\/18\./],
+];
+const IPHONE_ANSWERS: [string, RegExp][] = [
+  ["=w:photos-done", /2\/18\. Modeli\?/],
+  ["=w:opt:model:3", /3\/18\. 💾 Xotira/],
+  ["=w:opt:storage:4", /4\/18\. 🎨/], // iPhone'da RAM so'ralmaydi
+  ["Ko'k", /5\/18\. 🔋/],
+  ["89", /6\/18\. ✨/],
+  ["=w:opt:condition:1", /7\/18\. 🛠/],
+  ["=w:opt:repaired:1", /8\/18\. Nimasi almashgan/],
+  ["ekran", /9\/18\. 🔐/],
+  ["=w:opt:faceid:0", /10\/18\. True Tone/],
+  ["=w:skip:truetone", /11\/18\. 📦/],
+  ["=w:opt:kit:0", /13\/18\. 📄/],
+  ["=w:opt:imei_registered:0", /14\/18\. 💰/],
+  ["8.5 mln", /15\/18\. 💳/],
+  ["=w:opt:installment:0", /16\/18\. 🚚/],
+  ["=w:opt:delivery:0", /17\/18\. 🧠.*A15 Bionic/],
+  ["=w:opt:processor:0", /18\/18\. 🔒/],
+  ["7 900 000", /Kutilayotgan foyda: <b>600 000 so'm/],
+];
+
+test("tezkor e'lon: do'kon botlaridagi savollar, kanaldagi ko'rinish va saqlangan ma'lumotlar", async () => {
+  await db.setting.createMany({ data: [{ key: "postShop", value: "MARKAZ <1>" }, { key: "contactUsername", value: "sotuvchi" }, { key: "postPhone", value: "90 841-38-18" }] });
+  await startBot();
+  await say(ADMIN, tg.text(ADMIN, "/yangi"), /Qanday to'ldiramiz/);
+  await answerAll(IPHONE);
+  await say(ADMIN, tg.photo(ADMIN, "p1"), /1 ta rasm qabul/);
+  await answerAll(IPHONE_ANSWERS);
+  const at = tg.calls.length;
+  await say(ADMIN, tg.press(ADMIN, "w:pub"), /Kanalga joylandi/);
+  const post = tg.calls.slice(at).find((c) => c.method === "sendPhoto")!;
+  assert.equal(
+    post.body.caption,
+    [
+      "🍏 <b>iPhone 13 Pro</b>",
+      "",
+      "💾 Xotira: 256 GB",
+      "🧠 Protsessor: A15 Bionic",
+      "🎨 Rangi: Ko'k",
+      "🔋 Batareya: 89%",
+      "✨ Holati: Ideal 10/10",
+      "🛠 Ta'mirlangan: Ha (ekran)",
+      "🔐 Face ID: ✅ Ishlaydi | True Tone: —",
+      "📦 Komplekt: Full komplekt",
+      "📄 IMEI: ✅ Ro'yxatdan o'tgan",
+      "",
+      "💰 Narxi: <b>8 500 000 so'm</b>",
+      "💳 Bo'lib to'lash: Bor",
+      "🚚 Yetkazib berish: Bor",
+      "",
+      "#iPhone #iPhone13Pro #sotiladi",
+      "",
+      "📍 MARKAZ &lt;1&gt;",
+      "",
+      "📲 @sotuvchi",
+      "☎ 90 841-38-18",
+    ].join("\n"),
+  );
+  assert.match(JSON.stringify(post.body.reply_markup), /^\{"inline_keyboard":\[\[\{"text":"🛒 Olaman","url":"[^"]*startapp=p_iphone-13-pro[^"]*"\}\]\]\}$/);
+  const p = await db.product.findFirstOrThrow({ include: { cost: true } });
+  assert.deepEqual([p.brand, p.condition, p.installment, p.cost?.value, p.cost?.currency], ["Apple", "USED", true, 7_900_000, "UZS"]);
+  await say(ADMIN, tg.press(ADMIN, `p:${p.id}`), /Tannarx: 7 900 000 so'm/);
+});
+
+test("e'lonni tahrirlash: faqat bog'liq savol so'raladi, eskirgan tugma javobni o'zgartirmaydi", async () => {
+  await startBot();
+  await say(ADMIN, tg.text(ADMIN, "/yangi"), /Qanday to'ldiramiz/);
+  await answerAll(IPHONE);
+  await say(ADMIN, tg.photo(ADMIN, "p1"), /1 ta rasm qabul/);
+  await answerAll(IPHONE_ANSWERS);
+  await answerAll([
+    ["=w:edit", /Nimani o'zgartiramiz/],
+    ["=w:f:kit", /📦 Karobka/],
+    ["=w:opt:kit:1", /Nimasi yo'q/],
+  ]);
+  tg.push(tg.press(ADMIN, "w:opt:storage:0")); // eski savol tugmasi
+  await say(ADMIN, tg.text(ADMIN, "quti"), /joylaymi/);
+  const captions = tg.calls.filter((c) => c.method === "sendPhoto").map((c) => String(c.body.caption));
+  assert.match(captions.at(-1)!, /Xotira: 256 GB[^]*Komplekt: To'liq emas \(quti yo'q\)/);
+  await answerAll([["=w:f:repaired", /Ta'mirlanganmi/], ["=w:opt:repaired:0", /joylaymi/]]);
+  assert.match(String(tg.calls.filter((c) => c.method === "sendPhoto").at(-1)!.body.caption), /Ta'mirlangan: Yo'q\n/);
+});
+
+test("juda uzun post joylanmaydi, post sozlamalaridan e'longa qaytiladi", async () => {
+  await startBot();
+  await fillDraft(ADMIN, "iPhone 15", ["u1"]);
+  await answerAll([["=w:f:description", /o'zingiz yozing/]]);
+  const long = await say(ADMIN, tg.text(ADMIN, "a".repeat(1100)), /Post juda uzun/);
+  assert.doesNotMatch(JSON.stringify(long.body.reply_markup), /w:pub/);
+  tg.push(tg.press(ADMIN, "w:pub"));
+  await answerAll([
+    ["=w:f:description", /o'zingiz yozing/],
+    ["Qisqa <matn>", /joylaymi/],
+    ["=ps:menu", /Post sozlamalari/],
+    ["=ps:shop", /Do'kon nomi va shiorini/],
+    ["PHONE BAZAAR", /📍 Do'kon nomi: PHONE BAZAAR/],
+    ["=ps:back", /joylaymi/],
+  ]);
+  assert.equal(await db.product.count(), 0);
+  assert.match(String(tg.calls.filter((c) => c.method === "sendPhoto").at(-1)!.body.caption), /🔥 <b>IPHONE 15<\/b> 🔥\n\nQisqa &lt;matn&gt;\n\n💰[^]*📍 PHONE BAZAAR/);
 });
 
 // ---------- Do'kon-botlardan kelgan e'lonlar ----------
@@ -701,12 +811,12 @@ test("kurs o'zgarayotganda saqlangan narx eski kurs bilan qolib ketmaydi", async
 // Yangi telefonni narx so'raladigan joygacha olib boradi
 async function draftToPrice() {
   let at = tg.calls.length;
-  tg.push(tg.text(ADMIN, "/yangi"), tg.photo(ADMIN, "d1"));
+  tg.push(tg.photo(ADMIN, "d1")); // menyusiz yuborilgan rasm ham e'lonni boshlaydi
   await tg.waitFor(ADMIN, /1 ta rasm qabul/, at);
   for (const [update, expect] of [
-    [tg.press(ADMIN, "w:photos-done"), /nomini yozing/],
-    [tg.text(ADMIN, "iPhone 13"), /Brendini/],
-    [tg.press(ADMIN, "w:brand:Apple"), /Narxini/],
+    [tg.press(ADMIN, "w:photos-done"), /modelini yozing/],
+    [tg.text(ADMIN, "iPhone 13"), /o'zingiz yozing/],
+    [tg.text(ADMIN, "Holati yaxshi"), /Sotuv narxi/],
   ] as const) {
     at = tg.calls.length;
     tg.push(update);
@@ -726,16 +836,13 @@ test("yangi telefon: «350» so'raladi, kurs yo'q bo'lsa kiritiladi, kanalda ikk
   const question = await sayAndWait("350", /so'mmi yoki dollarmi/);
   assert.match(JSON.stringify(question.body.reply_markup), /350 \$.*cur:USD:350.*350 000 so'm.*cur:UZS:350/);
   await pressAndWait("cur:USD:350", /kursi hali kiritilmagan/);
-  await sayAndWait("12 100", /Xotirasi/);
+  await sayAndWait("12 100", /Tannarx/);
   assert.equal(await getUsdRate(db), 12_100);
-  await pressAndWait("w:skip", /Rangini/);
-  await pressAndWait("w:skip", /Holati/);
-  await pressAndWait("w:cond:USED", /Qo'shimcha/);
-  await pressAndWait("w:skip", /350 \$<\/b> ≈ 4 235 000 so'm/);
+  await sayAndWait("300", /Kutilayotgan foyda: <b>50 \$/); // narx dollarda: tannarx ham dollarda
   const at = tg.calls.length;
   await pressAndWait("w:pub", /Mini App'ga qo'shildi/);
   const post = tg.calls.slice(at).find((c) => c.method === "sendPhoto" && c.body.chat_id === "-100500");
-  assert.match(String(post?.body.caption), /350 \$<\/b> ≈ 4 235 000 so'm/);
+  assert.match(String(post?.body.caption), /350\$<\/b> ≈ 4 235 000 so'm/);
   const p = await db.product.findFirstOrThrow();
   assert.deepEqual([p.price, p.priceUsd], [4_235_000, 350]);
 });
@@ -767,10 +874,10 @@ test("kurs o'zgarsa, kanaldagi dollarli e'lonlar yangilanadi, bot o'chiq paytda 
   };
   await startBot();
   await synced("12000");
-  assert.match(tg.captions.get(77)!, /400 \$<\/b> ≈ 4 800 000 so'm/);
+  assert.match(tg.captions.get(77)!, /400\$<\/b> ≈ 4 800 000 so'm/);
   await sayAndWait("/kurs 12 500", /1 \$ = 12 500 so'm \(avval 12 000\)[^]*1 ta telefon/);
   await synced("12500");
-  assert.match(tg.captions.get(77)!, /400 \$<\/b> ≈ 5 000 000 so'm/);
+  assert.match(tg.captions.get(77)!, /400\$<\/b> ≈ 5 000 000 so'm/);
   assert.equal(tg.captions.has(78), false, "so'mli e'longa tegilmaydi");
 });
 
