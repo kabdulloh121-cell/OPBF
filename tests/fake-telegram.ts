@@ -11,6 +11,8 @@ export class FakeTelegram {
   photoDelayMs = 0; // sendPhoto javobi shuncha kechikadi
   editDelaysMs: number[] = []; // kanal izohini tahrirlash so'rovlari navbat bilan shuncha kechikadi
   captions = new Map<number, string>(); // kanaldagi e'lonlarning hozirgi matni
+  chats = new Map<string, Record<string, unknown>>(); // getChat: id yoki "@nom" bo'yicha
+  botRights: Record<string, unknown> = {}; // getChatMember: botning kanaldagi huquqlari
   private pending: Update[] = [];
   private waiting: ServerResponse | null = null;
   private nextUpdate = 1;
@@ -31,6 +33,10 @@ export class FakeTelegram {
       const body = raw.startsWith("{") ? (JSON.parse(raw) as Record<string, unknown>) : chatId ? { chat_id: Number(chatId) } : {};
       if (method === "getUpdates") return this.poll(res, Number(body.offset ?? 0));
       this.calls.push({ method, body, at: Date.now() });
+      if (method === "getChat" && !this.chats.has(String(body.chat_id))) {
+        res.statusCode = 400;
+        return res.end(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: chat not found" }));
+      }
       if (method === "sendPhoto") {
         setTimeout(() => this.reply(res, this.result(method, body)), this.photoDelayMs);
         return;
@@ -70,6 +76,11 @@ export class FakeTelegram {
 
   photo(uid: number, fileId: string) {
     return { message: { ...this.message(uid), photo: [{ file_id: fileId, file_unique_id: fileId, width: 1, height: 1 }] } };
+  }
+
+  // «Kanalni tanlash» tugmasidan keyin Telegram yuboradigan xizmat xabari
+  shareChannel(uid: number, chatId: number) {
+    return { message: { ...this.message(uid), chat_shared: { request_id: 1, chat_id: chatId } } };
   }
 
   press(uid: number, data: string) {
@@ -126,6 +137,8 @@ export class FakeTelegram {
   private result(method: string, body: Record<string, unknown>) {
     const message = () => ({ message_id: this.nextMessage++, date: 1, chat: { id: body.chat_id, type: "private" } });
     if (method === "getMe") return { id: 1, is_bot: true, first_name: "Bot", username: "sinov_bot" };
+    if (method === "getChat") return this.chats.get(String(body.chat_id));
+    if (method === "getChatMember") return { user: { id: 1, is_bot: true, first_name: "Bot" }, ...this.botRights };
     if (method === "getFile") return { file_id: body.file_id, file_unique_id: "u", file_path: String(body.file_id) };
     if (method === "sendMediaGroup") return (body.media as unknown[]).map(message);
     if (/^(send|editMessage)/.test(method)) return message();

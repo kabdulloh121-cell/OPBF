@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "./db";
+import { getChannel } from "./channel-config";
 import { getContactUsername } from "./contact";
 import { buildCaption, channelButtons, miniAppLink, type AdFields } from "./channel-post";
 
@@ -40,13 +41,13 @@ type PostProduct = AdFields & {
 };
 
 export async function markChannelPost(p: PostProduct, sold: boolean) {
-  const channel = process.env.TELEGRAM_CHANNEL_ID?.trim();
   const first = p.telegramMessageIds[0];
+  const channel = first ? await getChannel(db) : null;
   if (!channel || !first) return;
   const contact = (await getContactUsername(db)) ?? p.seller.username;
   const appUrl = miniAppLink(await getBotUsername(), process.env.MINIAPP_SHORT_NAME?.trim() ?? "", `p_${p.slug}`);
   await tg("editMessageCaption", {
-    chat_id: channel,
+    chat_id: channel.id,
     message_id: first,
     caption: buildCaption(p, { sellerUsername: contact, appUrl, sold }),
     parse_mode: "HTML",
@@ -55,7 +56,7 @@ export async function markChannelPost(p: PostProduct, sold: boolean) {
 }
 
 export async function deleteChannelPosts(p: Pick<PostProduct, "telegramMessageIds">) {
-  const channel = process.env.TELEGRAM_CHANNEL_ID?.trim();
+  const channel = p.telegramMessageIds.length ? await getChannel(db) : null;
   if (!channel) return;
-  for (const id of p.telegramMessageIds) await tg("deleteMessage", { chat_id: channel, message_id: id });
+  for (const id of p.telegramMessageIds) await tg("deleteMessage", { chat_id: channel.id, message_id: id });
 }

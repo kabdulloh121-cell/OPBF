@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { revalidateTag } from "next/cache";
 import { db } from "@/lib/db";
+import { getChannel } from "@/lib/channel-config";
 import { validExternalSecret } from "@/lib/external-auth";
 import { removeExternal } from "@/lib/external-listings";
 import { closeAdminMessages } from "@/lib/external-pending";
@@ -18,15 +19,16 @@ const bodySchema = z.object({
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN ?? "";
 const API_ROOT = (process.env.TELEGRAM_API_ROOT || "https://api.telegram.org").replace(/\/+$/, "");
-const CHANNEL_ID = process.env.TELEGRAM_CHANNEL_ID?.trim() ?? "";
 
 async function deleteChannelMessages(messageIds: number[]) {
-  if (!CHANNEL_ID || !messageIds.length || !TOKEN) return;
+  if (!messageIds.length || !TOKEN) return;
+  const channel = await getChannel(db);
+  if (!channel) return;
   try {
     await fetch(`${API_ROOT}/bot${TOKEN}/deleteMessages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: CHANNEL_ID, message_ids: messageIds }),
+      body: JSON.stringify({ chat_id: channel.id, message_ids: messageIds }),
       signal: AbortSignal.timeout(10_000),
     });
   } catch (e) {

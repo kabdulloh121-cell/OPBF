@@ -12,6 +12,7 @@ import { slugify } from "../src/lib/slug";
 import { formatPrice, conditionLabels } from "../src/lib/format";
 import { buildCaption, channelButtons, escapeHtml, miniAppLink, type AdFields } from "../src/lib/channel-post";
 import { getContactUsername, CONTACT_KEY } from "../src/lib/contact";
+import { CHANNEL_POSTING_KEY, channelName, connectChannel, getChannel, type Channel } from "../src/lib/channel-config";
 import { getInstallmentTerms } from "../src/lib/installments";
 import { formatMoney, moneyChoices, ownMoney, parseMoney, parseRate, priceText, usdToSom, type Money } from "../src/lib/money";
 import { changePrice, NO_DISCOUNT } from "../src/lib/pricing";
@@ -37,8 +38,6 @@ function required(name: string) {
 }
 
 const TOKEN = required("TELEGRAM_BOT_TOKEN");
-// Bo'sh bo'lsa, kanalga e'lon qilish umuman ishlamaydi (faqat Mini App)
-const CHANNEL_ID = process.env.TELEGRAM_CHANNEL_ID?.trim() ?? "";
 // Superadminlar (sotuvchi havolasini beradi, kanal tugmasini boshqaradi). Qolganlar sotuvchi havolasi orqali sotuvchi bo'ladi.
 const SUPERADMIN_IDS = new Set(
   required("TELEGRAM_ADMIN_IDS")
@@ -57,7 +56,6 @@ const API_ROOT = (process.env.TELEGRAM_API_ROOT || "https://api.telegram.org").r
 
 const MAX_PHOTOS = 10;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
-const CHANNEL_SETTING_KEY = "channelPosting"; // "off" bo'lsa, kanalga e'lon o'chiq
 
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
 
@@ -104,23 +102,16 @@ const productLink = (slug: string) => appLink(`p_${slug}`);
 // ---------- Umumiy kanal sozlamasi ----------
 
 async function globalChannelOn() {
-  const row = await db.setting.findUnique({ where: { key: CHANNEL_SETTING_KEY } });
+  const row = await db.setting.findUnique({ where: { key: CHANNEL_POSTING_KEY } });
   return row?.value !== "off";
 }
 
 async function setGlobalChannel(on: boolean) {
   await db.setting.upsert({
-    where: { key: CHANNEL_SETTING_KEY },
+    where: { key: CHANNEL_POSTING_KEY },
     update: { value: on ? "on" : "off" },
-    create: { key: CHANNEL_SETTING_KEY, value: on ? "on" : "off" },
+    create: { key: CHANNEL_POSTING_KEY, value: on ? "on" : "off" },
   });
-}
-
-// Kanalga e'lonni yoqadi/o'chiradi, yangi holatni qaytaradi (pastki panel tugmasi va Boshqaruv ichidagi tugma ikkalasi ham shuni ishlatadi)
-async function toggleChannel() {
-  const on = await globalChannelOn();
-  await setGlobalChannel(!on);
-  return !on;
 }
 
 // Aloqa username'i (xaridor shunga yozadi): sozlama, bo'lmasa telefon egasining username'i
@@ -136,9 +127,9 @@ async function setContact(username: string) {
   });
 }
 
-// Kanal berilgan va umumiy tugma yoqilgan bo'lsa, telefon kanalga ham chiqadi
-async function channelAllowed() {
-  return !!CHANNEL_ID && (await globalChannelOn());
+// Kanal ulangan va e'lon yoqilgan bo'lsa, telefon kanalga ham chiqadi
+async function activeChannel() {
+  return (await globalChannelOn()) ? getChannel(db) : null;
 }
 
 // ---------- Yangi telefon qo'shish suhbati ----------
@@ -153,6 +144,7 @@ type PriceTarget =
   | { kind: "externalPrice"; listingId: string; shop: Money }; // shop: admin ko'rgan do'kon narxi
 type PromptBody =
   | { kind: "contactUsername" }
+  | { kind: "channel" }
   | Exclude<PriceTarget, { kind: "draft" }>
   | { kind: "productDescription"; productId: string }
   | { kind: "priceCurrency"; target: PriceTarget; value: number } // "350" yozildi: so'mmi yoki dollarmi?
@@ -318,7 +310,9 @@ async function showPreview(ctx: MyContext, d: Draft) {
     .row()
     .text("✏️ Tahrirlash", "w:edit")
     .text("❌ Bekor qilish", "w:cancel");
-  const toChannel = (await channelAllowed()) ? "Kanalga ham tushadi." : "Kanalga tushmaydi (o'chirilgan).";
+  const toChannel = (await activeChannel())
+    ? "Kanalga ham tushadi."
+    : `Kanalga tushmaydi (${(await getChannel(db)) ? "o'chirilgan" : "kanal ulanmagan"}).`;
   await ctx.replyWithPhoto(d.photos[0], { caption, parse_mode: "HTML" });
   return ctx.reply(`Mini App'ga shunday joylanadi (${d.photos.length} ta rasm bilan). ${toChannel}${d.installment ? " 💳 Bo'lib to'lash bor." : ""} Tasdiqlaysizmi?`, {
     reply_markup: kb,
@@ -378,7 +372,7 @@ async function externalSeller(tx: Prisma.TransactionClient, shopId: number, shop
 
 // Kanalga e'lon: tashqi botdan kelgan rasm BAYTLARI (bazadagi Image'lardan) orqali — bu
 // bot o'z file_id'siga ega emas, chunki rasmni o'zi Telegram'dan olmagan.
-async function postExternalToChannel(p: ProductWithSeller, imageIds: string[]) {
+async function postExternalToChannel(channel: Channel, p: ProductWithSeller, imageIds: string[]) {
   const images = await db.image.findMany({ where: { id: { in: imageIds } } });
   const ordered = imageIds.map((id) => images.find((i) => i.id === id)).filter((i): i is (typeof images)[number] => !!i);
   const files = ordered.map((img) => new InputFile(img.data, "photo.jpg"));
@@ -387,10 +381,10 @@ async function postExternalToChannel(p: ProductWithSeller, imageIds: string[]) {
   if (files.length <= 1) {
     const photo = files[0];
     if (!photo) return [];
-    return [await bot.api.sendPhoto(CHANNEL_ID, photo, { caption, parse_mode: "HTML", reply_markup: channelKeyboard(p, false, contact) })];
+    return [await bot.api.sendPhoto(channel.id, photo, { caption, parse_mode: "HTML", reply_markup: channelKeyboard(p, false, contact) })];
   }
   const media: InputMediaPhoto[] = files.map((f, i) => (i === 0 ? { type: "photo", media: f, caption, parse_mode: "HTML" } : { type: "photo", media: f }));
-  return bot.api.sendMediaGroup(CHANNEL_ID, media);
+  return bot.api.sendMediaGroup(channel.id, media);
 }
 
 // Navbatdagi e'lonni ko'rib chiqqan barcha adminlarning xabarlarini yangilaydi
@@ -460,15 +454,16 @@ async function approveListing(ctx: MyContext, listing: ExternalListing, money: M
 
 // Tasdiqlangan telefonni kanalga joylaydi, natijasini admin uchun matn qilib qaytaradi
 async function announceExternal(product: ProductWithSeller, imageIds: string[]) {
-  if (!(await channelAllowed())) return "ℹ️ Kanalga e'lon o'chirilgan yoki sozlanmagan, faqat Mini App'ga joylandi.";
+  const channel = await activeChannel();
+  if (!channel) return "ℹ️ Kanalga e'lon o'chirilgan yoki kanal ulanmagan, faqat Mini App'ga joylandi.";
   try {
-    const messages = await postExternalToChannel(product, imageIds);
+    const messages = await postExternalToChannel(channel, product, imageIds);
     if (messages.length) {
       const ids = messages.map((m) => m.message_id);
       const [now] = await db.product.updateManyAndReturn({ where: { id: product.id }, data: { telegramMessageIds: ids }, include: { seller: true } });
       // Joylash davom etayotganda do'kon telefonni sotgan yoki olib tashlagan bo'lishi mumkin
       if (!now) {
-        await bot.api.deleteMessages(CHANNEL_ID, ids);
+        await bot.api.deleteMessages(channel.id, ids);
         return "ℹ️ Do'kon telefonni shu orada olib tashladi, kanaldagi e'lon ham o'chirildi.";
       }
       if (now.stock === 0) await updateChannelPost(now, true);
@@ -590,12 +585,12 @@ function captionFor(p: ProductWithSeller, contact: string | null, sold = false) 
 }
 
 // Kanalga e'lon: 1 ta rasm bo'lsa tugmalar bilan, bir nechta bo'lsa albom (albomga tugma qo'yib bo'lmaydi)
-async function postToChannel(p: ProductWithSeller, photoIds: string[]) {
+async function postToChannel(channel: Channel, p: ProductWithSeller, photoIds: string[]) {
   const contact = await contactFor(p.seller);
   const caption = captionFor(p, contact);
   if (photoIds.length === 1) {
     return [
-      await bot.api.sendPhoto(CHANNEL_ID, photoIds[0], {
+      await bot.api.sendPhoto(channel.id, photoIds[0], {
         caption,
         parse_mode: "HTML",
         reply_markup: channelKeyboard(p, false, contact),
@@ -605,15 +600,16 @@ async function postToChannel(p: ProductWithSeller, photoIds: string[]) {
   const media: InputMediaPhoto[] = photoIds.map((id, i) =>
     i === 0 ? { type: "photo", media: id, caption, parse_mode: "HTML" } : { type: "photo", media: id },
   );
-  return bot.api.sendMediaGroup(CHANNEL_ID, media);
+  return bot.api.sendMediaGroup(channel.id, media);
 }
 
 async function updateChannelPost(p: ProductWithSeller, sold: boolean) {
   const first = p.telegramMessageIds[0];
-  if (!first || !CHANNEL_ID) return "none" as const;
+  const channel = first ? await getChannel(db) : null;
+  if (!first || !channel) return "none" as const;
   try {
     const contact = await contactFor(p.seller);
-    await bot.api.editMessageCaption(CHANNEL_ID, first, {
+    await bot.api.editMessageCaption(channel.id, first, {
       caption: captionFor(p, contact, sold),
       parse_mode: "HTML",
       reply_markup: p.telegramMessageIds.length === 1 ? channelKeyboard(p, sold, contact) : undefined,
@@ -653,7 +649,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Aloqa username'i yoki kurs o'zgarganda sotuvdagi telefonlarning kanal e'lonlarini ham yangilaydi (fonda, sekin)
 async function refreshChannelPosts(only: Prisma.ProductWhereInput = {}) {
-  if (!CHANNEL_ID) return;
+  if (!(await getChannel(db))) return;
   const rows = await db.product.findMany({
     where: { ...only, stock: { gt: 0 }, telegramMessageIds: { isEmpty: false } },
     select: { id: true },
@@ -673,9 +669,10 @@ let syncingRate = false;
 // Kurs botda ham, admin panelda ham o'zgaradi. Dollarli telefonlarning kanal e'lonlarini doim bot yangilaydi:
 // ish yarmida to'xtab qolsa, keyingi tekshiruvda yoki bot qayta ishga tushganda davom etadi
 async function syncChannelRate() {
-  if (!CHANNEL_ID || syncingRate) return;
+  if (syncingRate) return;
   syncingRate = true;
   try {
+    if (!(await getChannel(db))) return;
     for (;;) {
       const rate = await getUsdRate(db);
       const done = await db.setting.findUnique({ where: { key: RATE_IN_CHANNEL_KEY } });
@@ -738,11 +735,12 @@ async function publish(ctx: MyContext, d: Draft) {
 
   // 2) Kanalga e'lon (faqat yoqilgan bo'lsa)
   let channelNote: string;
+  const channel = await activeChannel();
   if (product.telegramMessageIds.length) {
     channelNote = "📣 Kanalga allaqachon joylangan.";
-  } else if (await channelAllowed()) {
+  } else if (channel) {
     try {
-      const messages = await postToChannel(product, d.photos);
+      const messages = await postToChannel(channel, product, d.photos);
       product = await db.product.update({
         where: { id: product.id },
         data: { telegramMessageIds: messages.map((m) => m.message_id) },
@@ -752,10 +750,10 @@ async function publish(ctx: MyContext, d: Draft) {
       channelNote = link ? `📣 Kanalga joylandi: ${link}` : "📣 Kanalga joylandi.";
     } catch (e) {
       const why = e instanceof GrammyError ? e.description : e instanceof Error ? e.message : String(e);
-      channelNote = `⚠️ Kanalga joylab bo'lmadi: ${why}\nBot kanalda admin ekanini va TELEGRAM_CHANNEL_ID to'g'riligini tekshiring.`;
+      channelNote = `⚠️ Kanalga joylab bo'lmadi: ${why}\n«${MENU.channel}» tugmasini bosib, kanalni tekshiring.`;
     }
-  } else if (!CHANNEL_ID) {
-    channelNote = "ℹ️ Kanal sozlanmagan, faqat Mini App'ga joylandi.";
+  } else if (!(await getChannel(db))) {
+    channelNote = `ℹ️ Kanal ulanmagan, faqat Mini App'ga joylandi. Ulash: «${MENU.channel}».`;
   } else {
     channelNote = "ℹ️ Kanalga e'lon o'chirilgan, faqat Mini App'ga joylandi.";
   }
@@ -850,25 +848,20 @@ async function loadProduct(ctx: MyContext, id: string) {
 
 // ---------- Boshqaruv ----------
 
-async function showAdminPanel(ctx: MyContext, edit = false) {
-  const on = await globalChannelOn();
+async function showAdminPanel(ctx: MyContext) {
   const [contact, rate] = await Promise.all([getContactUsername(db), getUsdRate(db)]);
   const kb = new InlineKeyboard()
-    .text(on ? "⛔ Kanalga e'lonni o'chirish" : "✅ Kanalga e'lonni yoqish", "ad:ch")
-    .row()
     .text("✏️ Aloqa username'ini o'zgartirish", "ad:un")
     .row()
     .text(rate ? "💵 Dollar kursini o'zgartirish" : "💵 Dollar kursini kiritish", "ad:rate");
   const text = [
     "⚙️ <b>Boshqaruv</b>",
-    `📣 Kanalga e'lon: ${CHANNEL_ID ? (on ? "✅ yoqilgan" : "⛔ o'chirilgan") : "kanal sozlanmagan (TELEGRAM_CHANNEL_ID)"}`,
     contact
       ? `✉️ Aloqa: xaridorlar @${escapeHtml(contact)} ga yozadi`
       : "⚠️ Aloqa username'i kiritilmagan: «Sotuvchiga yozish» tugmasi chiqmaydi. «Aloqa username'ini o'zgartirish» ni bosing.",
     `💵 Dollar kursi: ${rate ? `1 $ = ${formatPrice(rate)} so'm` : "kiritilmagan"}`,
   ].join("\n");
-  if (edit) await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => {});
-  else await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
+  await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
 }
 
 // Boshqaruv ichidagi tugma va pastki panel tugmasi (✉️ Aloqa) ikkalasi ham shuni ishlatadi
@@ -877,6 +870,129 @@ async function promptContactUsername(ctx: MyContext) {
   await ctx.reply("✏️ Xaridorlar yozadigan Telegram username'ni yuboring (masalan <i>@mobil_olam</i>).", {
     parse_mode: "HTML",
     reply_markup: new InlineKeyboard().text(CANCEL, "pr:cancel"),
+  });
+}
+
+// ---------- Kanal: ulash, yoqish va o'chirish ----------
+
+const CHANNEL_RIGHTS = {
+  can_post_messages: "Xabar joylash",
+  can_edit_messages: "Xabarlarni tahrirlash",
+  can_delete_messages: "Xabarlarni o'chirish",
+} as const;
+
+const BOT_RIGHTS = {
+  is_anonymous: false,
+  can_manage_chat: true,
+  can_post_messages: true,
+  can_edit_messages: true,
+  can_delete_messages: true,
+  can_manage_video_chats: false,
+  can_restrict_members: false,
+  can_promote_members: false,
+  can_change_info: false,
+  can_invite_users: false,
+  can_post_stories: false,
+  can_edit_stories: false,
+  can_delete_stories: false,
+  can_send_welcome_messages: false,
+};
+
+// Telegram admin'ning o'z kanallarini ko'rsatadi, tanlanganiga botni shu huquqlar bilan o'zi admin qiladi
+const channelPickPanel = () =>
+  new Keyboard()
+    .requestChat("📢 Kanalni tanlash", 1, {
+      chat_is_channel: true,
+      user_administrator_rights: { ...BOT_RIGHTS, can_promote_members: true },
+      bot_administrator_rights: BOT_RIGHTS,
+      request_title: true,
+      request_username: true,
+    })
+    .row()
+    .text(CANCEL)
+    .resized()
+    .persistent();
+
+// Kanalni Telegram'dan so'raydi va botga yetishmayotgan huquqlarni topadi. Kanal topilmasa: null
+async function inspectChannel(ref: number | string) {
+  try {
+    const chat = await bot.api.getChat(ref);
+    if (chat.type !== "channel") return "notChannel" as const;
+    const all = Object.values(CHANNEL_RIGHTS) as string[];
+    const missing = await bot.api.getChatMember(chat.id, bot.botInfo.id).then(
+      (m) => (m.status !== "administrator" ? all : Object.entries(CHANNEL_RIGHTS).flatMap(([key, name]) => (m[key as keyof typeof CHANNEL_RIGHTS] ? [] : [name]))),
+      (e) => {
+        if (e instanceof GrammyError) return all; // bot kanalda yo'q
+        throw e;
+      },
+    );
+    return { channel: { id: chat.id, title: chat.title, username: chat.username } satisfies Channel, missing };
+  } catch (e) {
+    if (e instanceof GrammyError && (e.error_code === 400 || e.error_code === 403)) return null;
+    throw e;
+  }
+}
+
+const channelTitle = (c: Channel) => `<b>${escapeHtml(channelName(c))}</b>${c.title && c.username ? ` (@${escapeHtml(c.username)})` : ""}`;
+
+async function showChannelPanel(ctx: MyContext, edit = false) {
+  const [saved, on] = await Promise.all([getChannel(db), globalChannelOn()]);
+  const kb = new InlineKeyboard();
+  const lines = ["📣 <b>Kanalga e'lon</b>"];
+  if (!saved) {
+    lines.push("📢 Kanal: ulanmagan", "", "Kanal ulansa, yangi telefonlar unga o'zi joylanadi, sotilganda «SOTILDI» deb yoziladi.");
+    kb.text("🔗 Kanal ulash", "ch:connect");
+  } else {
+    const found = await inspectChannel(saved.id);
+    const live = found && found !== "notChannel" ? found : null;
+    lines.push(`📢 Kanal: ${channelTitle(live?.channel ?? saved)}`, `E'lon: ${on ? "✅ yoqilgan" : "⛔ o'chirilgan"}`);
+    if (!live) lines.push("", "⚠️ Bot bu kanalni topa olmayapti. Botni kanalga qayta admin qiling yoki kanalni qaytadan ulang.");
+    else if (live.missing.length) lines.push("", `⚠️ Botga kanalda huquq yetishmayapti: ${live.missing.join(", ")}.`);
+    kb.text(on ? "⛔ E'lonni o'chirish" : "✅ E'lonni yoqish", `ch:${on ? "off" : "on"}`).row().text("🔗 Boshqa kanal ulash", "ch:connect");
+  }
+  const text = lines.join("\n");
+  if (edit) await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => {});
+  else await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
+}
+
+async function promptChannel(ctx: MyContext) {
+  // Kanal tanlash paneli «Bekor qilish» panelining o'rnini oladi: chala e'lon bilan aralashmasin
+  if (drafts.get(ctx.from!.id)) return ctx.reply("Avval boshlangan e'lonni tugating yoki «Bekor qilish»ni bosing, keyin kanal ulang.");
+  const [saved, posts] = await Promise.all([getChannel(db), db.product.count({ where: { telegramMessageIds: { isEmpty: false } } })]);
+  setPrompt(ctx.from!.id, { kind: "channel" });
+  const lines = [
+    "Pastdagi «📢 Kanalni tanlash» tugmasini bosing va kanalingizni tanlang. Bot kanalga o'zi admin bo'ladi.",
+    "",
+    "Tugma ochilmasa, botni kanalga admin qilib, kanal nomini yozing: <i>@kanal_nomi</i>",
+  ];
+  if (saved && posts) {
+    lines.push("", `⚠️ Boshqa kanal ulansa, ${channelTitle(saved)} dagi ${posts} ta e'lon endi yangilanmaydi (narxi o'zgarmaydi, «SOTILDI» yozilmaydi).`);
+  }
+  await ctx.reply(lines.join("\n"), { parse_mode: "HTML", reply_markup: channelPickPanel() });
+}
+
+async function tryConnectChannel(ctx: MyContext, ref: number | string) {
+  const retry = new InlineKeyboard().text("🔄 Qayta tekshirish", `ch:try:${ref}`);
+  const found = await inspectChannel(ref);
+  if (found === "notChannel") return ctx.reply("Bu kanal emas. Guruh yoki odam emas, kanalni tanlang.");
+  if (!found) {
+    return ctx.reply("Kanal topilmadi. Nomi to'g'riligini va bot kanalda admin ekanini tekshiring.", { reply_markup: retry });
+  }
+  const { channel, missing } = found;
+  if (missing.length) {
+    return ctx.reply(
+      [
+        `⚠️ ${channelTitle(channel)} hali ulanmadi: botga huquq yetishmayapti.`,
+        `Kanal → Administratorlar → @${escapeHtml(botUsername)} ga shularni yoqing: ${missing.join(", ")}.`,
+      ].join("\n"),
+      { parse_mode: "HTML", reply_markup: retry },
+    );
+  }
+  await connectChannel(db, channel);
+  prompts.delete(ctx.from!.id);
+  return ctx.reply(`✅ ${channelTitle(channel)} ulandi. Endi yangi telefonlar shu kanalga ham joylanadi.`, {
+    parse_mode: "HTML",
+    reply_markup: drafts.get(ctx.from!.id) ? cancelPanel() : menuFor(ctx.actor),
   });
 }
 
@@ -989,8 +1105,8 @@ function helpFor(a: Actor) {
     "",
     "➕ <b>Yangi telefon</b> yoki /yangi: rasm, nom, narx va boshqalarni so'rayman",
     "📋 <b>Ro'yxat</b> yoki /royxat: narx va tavsifni o'zgartirish, sotildi deb belgilash yoki o'chirish",
-    "⚙️ <b>Boshqaruv</b>: joriy holatni ko'rish",
-    "📣 <b>Kanalga e'lon</b>: yoqish/o'chirish",
+    "⚙️ <b>Boshqaruv</b>: aloqa username'i va dollar kursi",
+    "📣 <b>Kanalga e'lon</b>: kanal ulash, e'lonni yoqish/o'chirish",
     "💵 /kurs: dollar kursini o'zgartirish",
     "✉️ <b>Aloqa</b>: xaridorlar yozadigan username'ni o'zgartirish",
     "🔎 Telefon nomini yozsangiz, qidirib beraman",
@@ -1081,13 +1197,8 @@ bot.callbackQuery("pr:cancel", async (ctx) => {
 
 bot.hears(MENU.admin, (ctx) => (ctx.actor.kind === "super" ? showAdminPanel(ctx) : undefined));
 
-// Pastki paneldan to'g'ridan-to'g'ri: avval Boshqaruv ochib, keyin ichki tugmani bosish shart emas
-bot.hears(MENU.channel, async (ctx) => {
-  if (ctx.actor.kind !== "super") return;
-  const newState = await toggleChannel();
-  await ctx.reply(newState ? "✅ Kanalga e'lon yoqildi." : "⛔ Kanalga e'lon o'chirildi.");
-  await showAdminPanel(ctx);
-});
+bot.hears(MENU.channel, (ctx) => (ctx.actor.kind === "super" ? showChannelPanel(ctx) : undefined));
+bot.on("message:chat_shared", (ctx) => (ctx.actor.kind === "super" ? tryConnectChannel(ctx, ctx.message.chat_shared.chat_id) : undefined));
 bot.hears(MENU.contact, (ctx) => (ctx.actor.kind === "super" ? promptContactUsername(ctx) : undefined));
 bot.hears(MENU.pending, (ctx) => (ctx.actor.kind === "super" ? showPendingExternalList(ctx) : undefined));
 bot.hears(MENU.bots, (ctx) => (ctx.actor.kind === "super" ? showBotsMenu(ctx) : undefined));
@@ -1125,11 +1236,26 @@ bot.callbackQuery("shop:new", async (ctx) => {
 
 // ----- Sotuvchi tugmalari -----
 
-bot.callbackQuery("ad:ch", async (ctx) => {
+// Tugmada yangi holat yozilgan: ikki marta bosilsa yoki eski xabardagisi bosilsa ham teskarisiga aylanib ketmaydi
+bot.callbackQuery(/^ch:(on|off)$/, async (ctx) => {
   if (ctx.actor.kind !== "super") return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
-  const newState = await toggleChannel();
-  await ctx.answerCallbackQuery({ text: newState ? "Kanalga e'lon yoqildi" : "Kanalga e'lon o'chirildi" });
-  await showAdminPanel(ctx, true);
+  const on = ctx.match[1] === "on";
+  await setGlobalChannel(on);
+  await ctx.answerCallbackQuery({ text: on ? "Kanalga e'lon yoqildi" : "Kanalga e'lon o'chirildi" });
+  await showChannelPanel(ctx, true);
+});
+
+bot.callbackQuery("ch:connect", async (ctx) => {
+  if (ctx.actor.kind !== "super") return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
+  await ctx.answerCallbackQuery();
+  await promptChannel(ctx);
+});
+
+bot.callbackQuery(/^ch:try:(@\w+|-?\d+)$/, async (ctx) => {
+  if (ctx.actor.kind !== "super") return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
+  await ctx.answerCallbackQuery({ text: "Tekshirilmoqda…" });
+  const ref = ctx.match[1];
+  await tryConnectChannel(ctx, ref.startsWith("@") ? ref : Number(ref));
 });
 
 bot.callbackQuery("ad:un", async (ctx) => {
@@ -1292,6 +1418,11 @@ bot.on("message:text", async (ctx) => {
   const uid = ctx.from.id;
 
   const prompt = getPrompt(uid);
+  if (prompt?.kind === "channel") {
+    const name = parseUsername(text);
+    if (!name) return ctx.reply("Kanal nomini tushunmadim. Masalan: @kanal_nomi. Yopiq kanal bo'lsa, «📢 Kanalni tanlash» tugmasini bosing.");
+    return tryConnectChannel(ctx, `@${name}`);
+  }
   if (prompt?.kind === "usdRate") return takeRate(ctx, text, prompt.pending);
   if (prompt?.kind === "priceCurrency") return takePrice(ctx, prompt.target, text);
   if (prompt && "productId" in prompt) {
@@ -1548,9 +1679,10 @@ bot.callbackQuery(/^delok:(.+)$/, async (ctx) => {
   if (imageIds.length) await db.image.deleteMany({ where: { id: { in: imageIds } } });
   await refreshApp();
   let note = "";
-  if (p.telegramMessageIds.length && CHANNEL_ID) {
+  const channel = p.telegramMessageIds.length ? await getChannel(db) : null;
+  if (channel) {
     try {
-      await bot.api.deleteMessages(CHANNEL_ID, p.telegramMessageIds);
+      await bot.api.deleteMessages(channel.id, p.telegramMessageIds);
       note = " Kanaldagi e'lon ham o'chirildi.";
     } catch (e) {
       note = ` ⚠️ Kanaldagi e'lonni o'chirib bo'lmadi (${e instanceof GrammyError ? e.description : "xato"}). Uni qo'lda o'chiring.`;
@@ -1577,7 +1709,7 @@ async function resumeInterrupted({ uid, draft, interrupted }: Restored) {
   else {
     const name = escapeHtml(draft.name ?? "Telefon");
     const product = draft.productId ? await db.product.findUnique({ where: { id: draft.productId } }) : null;
-    if (product && (product.telegramMessageIds.length || !(await channelAllowed()))) {
+    if (product && (product.telegramMessageIds.length || !(await activeChannel()))) {
       drafts.delete(uid);
       await bot.api.sendMessage(uid, `✅ <b>${name}</b> Mini App'ga qo'shilgan.`, { parse_mode: "HTML", reply_markup: menuFor(actorFor(uid)) });
     } else {
@@ -1617,7 +1749,7 @@ async function main() {
   } else {
     console.warn("Ogohlantirish: MINIAPP_URL https:// bilan boshlanmaydi, Mini App tugmalari ko'rinmaydi.");
   }
-  if (!CHANNEL_ID) console.warn("Ogohlantirish: TELEGRAM_CHANNEL_ID yo'q, kanalga e'lon qilinmaydi.");
+  if (!(await getChannel(db))) console.warn(`Ogohlantirish: kanal ulanmagan, kanalga e'lon qilinmaydi. Botda «${MENU.channel}» tugmasidan ulang.`);
   if (!REVALIDATE_SECRET) console.warn("Ogohlantirish: REVALIDATE_SECRET yo'q, yangi telefon Mini App'da 1 soatgacha kechikishi mumkin.");
 
   // Xabarlarni qabul qilishdan oldin tiklaymiz: aks holda birinchi javob e'lonsiz qabul qilinadi

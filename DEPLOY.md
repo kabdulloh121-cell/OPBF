@@ -3,7 +3,7 @@
 Kerak: Node.js 20+, PostgreSQL (yoki Neon/Supabase), nginx, pm2, git. Subdomen A-yozuvi server IP'siga qaratilgan bo'lsin.
 
 1. **Kod**: `git clone https://github.com/Aslbek3/sukuna_2.git && cd sukuna_2 && npm install`
-2. **.env**: `cp .env.example .env`, `nano .env` va to'ldiring: `DATABASE_URL`, `MINIAPP_URL` (https subdomen), `REVALIDATE_SECRET` (`openssl rand -hex 24`), `NEXT_PUBLIC_BOT_USERNAME`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS`, `TELEGRAM_CHANNEL_ID`, `SITE_INTERNAL_URL=http://localhost:3000`. Token faqat serverda turadi.
+2. **.env**: `cp .env.example .env`, `nano .env` va to'ldiring: `DATABASE_URL`, `MINIAPP_URL` (https subdomen), `REVALIDATE_SECRET` (`openssl rand -hex 24`), `NEXT_PUBLIC_BOT_USERNAME`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS`, `SITE_INTERNAL_URL=http://localhost:3000`. Token faqat serverda turadi.
 3. **Zaxira** (mavjud baza bo'lsa, majburiy): `./deploy/backup.sh`
 4. **Build** (migratsiyani ham bajaradi): `npm run build`
 5. **Ishga tushirish**: `pm2 start deploy/ecosystem.config.cjs && pm2 save && pm2 startup`

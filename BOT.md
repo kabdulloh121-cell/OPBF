@@ -40,20 +40,22 @@ Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: yangi tele
 - Turli odamlarning xabarlari parallel bajariladi: bir admin rasm yuklayotganda boshqalar kutmaydi. Bitta odamning xabarlari esa yuborilgan tartibda bajariladi.
 - Boshlangan, hali joylanmagan e'lon bazada (`BotDraft`) saqlanadi. Bot qayta ishga tushsa, suhbat to'xtagan joyidan davom etadi. Joylash paytida uzilgan bo'lsa, bot «Joylash» tugmasini qayta yuboradi. 7 kundan eski chala e'lon o'chiriladi.
 
-## Kanalga e'lon: yoqish va o'chirish
+## Kanalga e'lon: ulash, yoqish va o'chirish
 
-Kanalga e'lon: ⚙️ Boshqaruv → «Kanalga e'lonni yoqish/o'chirish». O'chiq bo'lsa, telefon baribir Mini App'ga qo'shiladi, faqat kanalga e'lon qilinmaydi. Avval tushgan e'lonlar «Sotildi» va «O'chirish» da baribir yangilanadi.
+Kanal ulash: 📣 Kanalga e'lon → «Kanal ulash» → «Kanalni tanlash». Telegram botni tanlangan kanalga o'zi admin qiladi, serverga tegish shart emas. Tugma ochilmasa, botni kanalga qo'lda admin qilib, `@kanal_nomi` ni yozish ham mumkin. Boshqa kanal ulansa, eski kanaldagi e'lonlar endi yangilanmaydi.
+
+Yoqish/o'chirish ham shu yerda. O'chiq bo'lsa, telefon baribir Mini App'ga qo'shiladi, faqat kanalga e'lon qilinmaydi. Avval tushgan e'lonlar «Sotildi» va «O'chirish» da baribir yangilanadi.
 
 ## 1. Bot, kanal va Mini App'ni tayyorlash
 
 1. [@BotFather](https://t.me/BotFather) ga `/newbot` yozing, **token**ni oling.
 2. **Mini App**: BotFather → `/mybots` → botingiz → **Bot Settings → Configure Mini App** (yoki **Menu Button**) → Mini App manzili sifatida `MINIAPP_URL` ni (https, subdomen) kiriting. Shundan keyin `t.me/bot_username?startapp=...` havolalari Mini App'ni ochadi. Qisqa nom berib (`/newapp`) `t.me/bot/NOM` ko'rinishini ishlatsangiz, `.env` ga `MINIAPP_SHORT_NAME` ni yozing.
-3. Botni umumiy kanalingizga **admin** qiling. Ruxsatlar: *Xabar joylash*, *Xabarlarni tahrirlash*, *Xabarlarni o'chirish*.
+3. Kanalni bot ishga tushgach ulang: 📣 Kanalga e'lon → «Kanal ulash». Botga kerakli ruxsatlar: *Xabar joylash*, *Xabarlarni tahrirlash*, *Xabarlarni o'chirish*.
 4. O'z Telegram ID raqamingiz: [@userinfobot](https://t.me/userinfobot). Uni `TELEGRAM_ADMIN_IDS` ga yozing.
 
 ## 2. Serverda `.env`
 
-`.env.example` dagi hamma qiymatlarni to'ldiring (`MINIAPP_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNEL_ID`, `TELEGRAM_ADMIN_IDS`, `REVALIDATE_SECRET`, `NEXT_PUBLIC_BOT_USERNAME`).
+`.env.example` dagi hamma qiymatlarni to'ldiring (`MINIAPP_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS`, `REVALIDATE_SECRET`, `NEXT_PUBLIC_BOT_USERNAME`).
 
 `REVALIDATE_SECRET` Mini App va bot uchun bitta bo'lishi kerak: bot o'zgartirish qilganda Mini App keshini darhol yangilaydi.
 
@@ -84,7 +86,8 @@ Tugmalar xabar yozish maydoni ostidagi panelda turadi. E'lon to'ldirilayotganda 
 | --- | --- | --- |
 | ➕ Yangi telefon, `/yangi` | superadmin | Rasm → nom → brend → narx → xotira → rang → holat → tavsif → bo'lib to'lash → ko'rib chiqish → **E'lon qilish** |
 | 📋 Ro'yxat, `/royxat` | superadmin | Oxirgi 20 ta telefon: **Narxini o'zgartirish**, **Tavsifini o'zgartirish**, **Bo'lib to'lashni yoqish/o'chirish**, **Sotildi**, **Yana sotuvda**, **O'chirish** (kanal e'loni ham yangilanadi) |
-| ⚙️ Boshqaruv | superadmin | Kanalga e'lon tugmasi, aloqa username'i |
+| ⚙️ Boshqaruv | superadmin | Aloqa username'i va dollar kursi |
+| 📣 Kanalga e'lon | superadmin | Kanal ulash yoki almashtirish, e'lonni yoqish/o'chirish |
 | 🛍 Mini App | superadmin | Mini App'ni (Admin bo'limi bilan) ochadigan tugma yuboradi |
 | 🛍 Telefonlarni ko'rish | xaridor | Mini App'ni ochadi |
 | `/kurs`, `/kurs 12100` | superadmin | Dollar kursini o'zgartiradi |

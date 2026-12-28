@@ -25,7 +25,7 @@ let root: string;
 let bot: ChildProcess | null = null;
 let log = "";
 
-async function startBot() {
+async function startBot(channelId = "-100500") {
   const since = tg.calls.length;
   const child = spawn(process.execPath, ["--import", "tsx", "bot/index.ts"], {
     env: {
@@ -33,7 +33,7 @@ async function startBot() {
       DATABASE_URL,
       TELEGRAM_BOT_TOKEN: "1:SINOV",
       TELEGRAM_ADMIN_IDS: `${ADMIN},${ADMIN2}`,
-      TELEGRAM_CHANNEL_ID: "-100500",
+      TELEGRAM_CHANNEL_ID: channelId,
       TELEGRAM_API_ROOT: root,
       MINIAPP_URL: "https://sinov.example",
       SITE_URL: "",
@@ -103,6 +103,8 @@ beforeEach(async () => {
   tg.photoDelayMs = 0;
   tg.editDelaysMs = [];
   tg.captions.clear();
+  tg.chats.clear();
+  tg.botRights = {};
   tg.calls = [];
   log = "";
 });
@@ -271,6 +273,86 @@ test("pastki panel: admin hamma tugmani, e'lon paytida faqat bekor qilishni, xar
   assert.equal(await db.botDraft.count(), 0);
   await send(ADMIN, "⚙️ Boshqaruv", /Boshqaruv/);
   assert.match(JSON.stringify((await send(BUYER, "/start", /Salom/)).body.reply_markup), /inline_keyboard.*web_app/);
+});
+
+const ALL_RIGHTS = { status: "administrator", can_post_messages: true, can_edit_messages: true, can_delete_messages: true };
+const addChannel = (id: number, title: string, username: string) => {
+  const chat = { id, type: "channel", title, username };
+  tg.chats.set(String(id), chat).set(`@${username}`, chat);
+};
+const say = async (uid: number, update: Record<string, unknown>, expect: RegExp) => {
+  const at = tg.calls.length;
+  tg.push(update);
+  return tg.waitFor(uid, expect, at);
+};
+
+test("kanal botning o'zida ulanadi va e'lon shu kanalga tushadi", async () => {
+  addChannel(-100777, "Phone Bazaar", "phone_bazaar_test");
+  await db.setting.create({ data: { key: "channelPosting", value: "off" } });
+  await startBot("");
+  assert.match(JSON.stringify((await say(ADMIN, tg.text(ADMIN, "📣 Kanalga e'lon"), /ulanmagan/)).body.reply_markup), /ch:connect/);
+  const ask = await say(ADMIN, tg.press(ADMIN, "ch:connect"), /Kanalni tanlash/);
+  assert.match(JSON.stringify(ask.body.reply_markup), /"request_chat":\{.*"chat_is_channel":true/);
+
+  // Huquq yetishmasa ulanmaydi, nima yetishmasligi aytiladi
+  tg.botRights = { ...ALL_RIGHTS, can_delete_messages: false };
+  const refused = await say(ADMIN, tg.shareChannel(ADMIN, -100777), /hali ulanmadi/);
+  assert.match(String(refused.body.text), /yoqing: Xabarlarni o'chirish\./);
+  assert.equal(await db.setting.count({ where: { key: "channel" } }), 0);
+
+  tg.botRights = ALL_RIGHTS;
+  const done = await say(ADMIN, tg.press(ADMIN, "ch:try:-100777"), /Phone Bazaar.*ulandi/);
+  assert.equal(panel(done)[0][0], "➕ Yangi telefon");
+  await fillDraft(ADMIN, "iPhone 15", ["k1"]);
+  const at = tg.calls.length;
+  await say(ADMIN, tg.press(ADMIN, "w:pub"), /Kanalga joylandi/);
+  assert.equal(tg.calls.slice(at).find((c) => c.method === "sendPhoto")?.body.chat_id, -100777);
+});
+
+test("kanal nomini yozib ham ulanadi; topilmasa yoki xaridor yuborsa ulanmaydi", async () => {
+  addChannel(-100777, "Phone Bazaar", "phone_bazaar_test");
+  tg.botRights = ALL_RIGHTS;
+  await startBot("");
+  tg.push(tg.shareChannel(BUYER, -100777));
+  await say(BUYER, tg.text(BUYER, "/start"), /Salom/);
+  await say(ADMIN, tg.press(ADMIN, "ch:connect"), /Kanalni tanlash/);
+  await say(ADMIN, tg.text(ADMIN, "@bunday_kanal_yoq"), /Kanal topilmadi/);
+  assert.equal(await db.setting.count({ where: { key: "channel" } }), 0);
+  await say(ADMIN, tg.text(ADMIN, "https://t.me/phone_bazaar_test"), /ulandi/);
+  assert.equal(await db.setting.count({ where: { key: "channel" } }), 1);
+});
+
+test("boshqa kanal ulansa, eski kanalning xabar raqamlari yangi kanalda ishlatilmaydi", async () => {
+  addChannel(-100500, "Eski", "eski_kanal");
+  addChannel(-100777, "Yangi", "yangi_kanal");
+  tg.botRights = ALL_RIGHTS;
+  await addPhone("poco");
+  await startBot();
+  const ids = async () => (await db.product.findUniqueOrThrow({ where: { id: "poco" } })).telegramMessageIds;
+  await say(ADMIN, tg.shareChannel(ADMIN, -100500), /ulandi/); // .env dagi kanalning o'zi: e'lonlar saqlanadi
+  assert.deepEqual(await ids(), [77]);
+  await say(ADMIN, tg.press(ADMIN, "ch:connect"), /1 ta e'lon endi yangilanmaydi/);
+  await say(ADMIN, tg.shareChannel(ADMIN, -100777), /ulandi/);
+  assert.deepEqual(await ids(), []);
+  const at = tg.calls.length;
+  await say(ADMIN, tg.press(ADMIN, "sold:poco"), /Mini App'da yangilandi/);
+  assert.equal(tg.calls.slice(at).filter((c) => c.method === "editMessageCaption").length, 0);
+});
+
+test("«Kanalga e'lon» faqat kanalni, «Boshqaruv» faqat aloqa va kursni ko'rsatadi", async () => {
+  addChannel(-100500, "Phone Bazaar", "phone_bazaar_test");
+  tg.botRights = ALL_RIGHTS;
+  await startBot();
+  const isOn = async () => (await db.setting.findUnique({ where: { key: "channelPosting" } }))?.value !== "off";
+  const buttons = (c: { body: Record<string, unknown> }) => JSON.stringify(c.body.reply_markup).match(/"callback_data":"[^"]+"/g)?.map((s) => s.slice(17, -1));
+  const channel = await say(ADMIN, tg.text(ADMIN, "📣 Kanalga e'lon"), /Phone Bazaar/);
+  assert.deepEqual(buttons(channel), ["ch:off", "ch:connect"]);
+  assert.equal(await isOn(), true, "tugmani bosishning o'zi e'lonni o'chirmaydi");
+  const admin = await say(ADMIN, tg.text(ADMIN, "⚙️ Boshqaruv"), /Boshqaruv/);
+  assert.deepEqual(buttons(admin), ["ad:un", "ad:rate"]);
+  assert.doesNotMatch(String(admin.body.text), /[Kk]anal/);
+  await say(ADMIN, tg.press(ADMIN, "ch:off"), /o'chirilgan/);
+  assert.equal(await isOn(), false);
 });
 
 test("«Botlar» hamma do'konni ko'rsatadi va yangi botga band raqam bermaydi", async () => {

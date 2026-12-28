@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { verifyAdmin } from "@/lib/admin-auth";
 import { CONTACT_KEY, getContactUsername } from "@/lib/contact";
 import { checkTerms, getInstallmentTerms, INSTALLMENTS_KEY, type InstallmentTerm } from "@/lib/installments";
+import { CHANNEL_POSTING_KEY, channelName, getChannel } from "@/lib/channel-config";
 import { deleteChannelPosts, markChannelPost } from "@/lib/channel";
 import { shopName } from "@/lib/external-shops";
 import { MAX_RATE, MIN_RATE, validMoney, type Money } from "@/lib/money";
@@ -15,11 +16,11 @@ import { getUsdRate, setUsdRate } from "@/lib/usd";
 import { getSalesStats, recordSale, type SalesStats } from "@/lib/sales";
 
 // Har amal initData'ni qaytadan tekshiradi: kalit yo'q yoki admin emas bo'lsa hech narsa bajarilmaydi.
-const CHANNEL_KEY = "channelPosting";
 
 export type AdminData = {
   stats: { active: number; sold: number; hidden: number };
   sales: SalesStats;
+  channel: string | null; // ulangan kanal nomi
   channelOn: boolean;
   contact: string;
   installments: InstallmentTerm[];
@@ -49,7 +50,7 @@ export type ShopFilter = number | "own" | null;
 export async function loadAdmin(initData: string, q: string, shop: ShopFilter = null): Promise<AdminData | null> {
   if (!verifyAdmin(initData)) return null;
   const ids = await searchProductIds(db, q);
-  const [counts, phones, channel, contact, installments, sales, usdRate] = await Promise.all([
+  const [counts, phones, posting, channel, contact, installments, sales, usdRate] = await Promise.all([
     db.product.findMany({ select: { stock: true, active: true, externalShopId: true } }),
     db.product.findMany({
       where: {
@@ -62,7 +63,8 @@ export async function loadAdmin(initData: string, q: string, shop: ShopFilter = 
         id: true, name: true, storage: true, color: true, price: true, oldPrice: true, priceUsd: true, stock: true, active: true, installment: true, externalShopId: true,
       },
     }),
-    db.setting.findUnique({ where: { key: CHANNEL_KEY } }),
+    db.setting.findUnique({ where: { key: CHANNEL_POSTING_KEY } }),
+    getChannel(db),
     getContactUsername(db),
     getInstallmentTerms(db),
     getSalesStats(db),
@@ -77,7 +79,8 @@ export async function loadAdmin(initData: string, q: string, shop: ShopFilter = 
       hidden: counts.filter((p) => !p.active).length,
     },
     sales,
-    channelOn: channel?.value !== "off",
+    channel: channel && channelName(channel),
+    channelOn: posting?.value !== "off",
     contact: contact ?? "",
     installments,
     usdRate,
@@ -184,9 +187,9 @@ export async function setRate(initData: string, rate: number) {
 export async function setChannel(initData: string, on: boolean) {
   if (!verifyAdmin(initData)) return false;
   await db.setting.upsert({
-    where: { key: CHANNEL_KEY },
+    where: { key: CHANNEL_POSTING_KEY },
     update: { value: on ? "on" : "off" },
-    create: { key: CHANNEL_KEY, value: on ? "on" : "off" },
+    create: { key: CHANNEL_POSTING_KEY, value: on ? "on" : "off" },
   });
   return true;
 }
