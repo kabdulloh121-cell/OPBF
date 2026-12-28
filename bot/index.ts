@@ -187,7 +187,7 @@ const OLD_ADD = "➕ Yangi telefon"; // eski panel admin telefonida hali turgan 
 const MENU_LABELS = new Set([...Object.values(MENU), OLD_ADD]);
 const CANCEL = "❌ Bekor qilish";
 
-// Xabar yozish maydoni ostidagi doimiy panel: faqat xodim uchun (xaridorda Mini App tugmasi endi matn ostida, inline)
+// Xabar yozish maydoni ostidagi asosiy panel: faqat xodim uchun (xaridorda Mini App tugmasi endi matn ostida, inline)
 function menuFor(a: Actor) {
   if (!isStaff(a)) return undefined;
   const kb = new Keyboard();
@@ -197,7 +197,8 @@ function menuFor(a: Actor) {
   // Panel tugmasidan to'g'ridan-to'g'ri ochilsa, Telegram kimligini bermaydi va Admin bo'limi chiqmaydi.
   // Shuning uchun bu oddiy tugma: bot javobida Mini App'ni ochadigan tugma yuboradi.
   if (miniAppHttps) kb.row().text(MENU.app);
-  return kb.resized().persistent();
+  // persistent() qo'yilmaydi: u bilan Telegram panelni yopib-ochadigan belgini yashiradi, panel esa ekranning katta qismini egallaydi
+  return kb.resized();
 }
 
 // E'lon to'ldirilayotganda asosiy panel o'rnida turadi: adashib boshqa tugma bosilib, e'lon yo'qolmasin
@@ -1176,6 +1177,8 @@ function helpFor(a: Actor) {
     "🔎 Telefon nomini yozsangiz, qidirib beraman",
     "🛍 <b>Mini App</b>: xaridorlar ko'radigan ro'yxat va Admin bo'limi",
     "❌ <b>Bekor qilish</b> yoki /bekor: joriy ishni bekor qilish",
+    "",
+    "🎛 Pastki panelni yozish maydonidagi to'rt katakli belgi yopadi va ochadi. Belgi ko'rinmasa: /start",
   ].join("\n");
 }
 

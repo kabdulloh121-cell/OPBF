@@ -263,7 +263,10 @@ test("pastki panel: admin hamma tugmani, e'lon paytida faqat bekor qilishni, xar
     ["🏪 Botlar"],
     ["🛍 Mini App"],
   ];
-  assert.deepEqual(panel(await send(ADMIN, "/start", /Salom/)), menu);
+  const start = await send(ADMIN, "/start", /Salom/);
+  assert.deepEqual(panel(start), menu);
+  // is_persistent bo'lsa, Telegram panelni yopib-ochadigan belgini ko'rsatmaydi
+  assert.ok(!(start.body.reply_markup as { is_persistent?: boolean }).is_persistent);
   assert.deepEqual(panel(await send(ADMIN, "ℹ️ Yordam", /Salom/)), menu);
   assert.match(JSON.stringify((await send(ADMIN, "🛍 Mini App", /ochish uchun/)).body.reply_markup), /inline_keyboard.*web_app/);
   await send(ADMIN, "➕ Yangi telefon", /Qanday to'ldiramiz/); // eski panel tugmasi ham ishlaydi

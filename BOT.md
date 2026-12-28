@@ -88,7 +88,7 @@ Mini App uchun domen/subdomen va **https** (Nginx + Let's Encrypt) kerak, Telegr
 
 ## 4. Botdan foydalanish
 
-Tugmalar xabar yozish maydoni ostidagi panelda turadi. E'lon to'ldirilayotganda panelda faqat «❌ Bekor qilish» qoladi, tugagach asosiy panel qaytadi. Panel ko'rinmasa, `/start` yuboring.
+Tugmalar xabar yozish maydoni ostidagi panelda turadi. E'lon to'ldirilayotganda panelda faqat «❌ Bekor qilish» qoladi, tugagach asosiy panel qaytadi. Asosiy panelni yozish maydonidagi to'rt katakli belgi yopadi va ochadi. Panel ham, belgi ham ko'rinmasa, `/start` yuboring.
 
 | Tugma / buyruq | Kimga | Nima qiladi |
 | --- | --- | --- |
