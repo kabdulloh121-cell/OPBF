@@ -16,50 +16,49 @@ export type Field = {
 };
 
 const STORAGE = ["16 GB", "32 GB", "64 GB", "128 GB", "256 GB", "512 GB", "1 TB", "2 TB"];
-const RAM_IOS = ["3 GB", "4 GB", "6 GB", "8 GB", "12 GB"];
 const RAM_ANDROID = ["1 GB", "2 GB", "3 GB", "4 GB", "6 GB", "8 GB", "12 GB", "16 GB", "24 GB"];
 const WORKS = ["✅ Ishlaydi", "❌ Ishlamaydi"];
 const YES_NO = ["Bor", "Yo'q"];
 const IOS_MODELS = ["iPhone 11", "iPhone 12", "iPhone 13", "iPhone 13 Pro", "iPhone 14", "iPhone 14 Pro", "iPhone 15", "iPhone 15 Pro", "iPhone 16", "iPhone 16 Pro Max"];
 const ANDROID_BRANDS = ["Samsung", "Xiaomi", "Redmi", "Poco", "Honor", "Vivo", "Oppo", "Realme", "Tecno", "Infinix"];
 
-// iPhone modeli -> RAM va protsessor taklifi. Topilmasa, bot taklif qilmaydi
-const APPLE_SPECS: Record<string, [ram: string, cpu: string]> = {
-  iphone16promax: ["8 GB", "A18 Pro"],
-  iphone16pro: ["8 GB", "A18 Pro"],
-  iphone16plus: ["8 GB", "A18"],
-  iphone16: ["8 GB", "A18"],
-  iphone15promax: ["8 GB", "A17 Pro"],
-  iphone15pro: ["8 GB", "A17 Pro"],
-  iphone15plus: ["6 GB", "A16 Bionic"],
-  iphone15: ["6 GB", "A16 Bionic"],
-  iphone14promax: ["6 GB", "A16 Bionic"],
-  iphone14pro: ["6 GB", "A16 Bionic"],
-  iphone14plus: ["6 GB", "A15 Bionic"],
-  iphone14: ["6 GB", "A15 Bionic"],
-  iphone13promax: ["6 GB", "A15 Bionic"],
-  iphone13pro: ["6 GB", "A15 Bionic"],
-  iphone13: ["4 GB", "A15 Bionic"],
-  iphone13mini: ["4 GB", "A15 Bionic"],
-  iphone12promax: ["6 GB", "A14 Bionic"],
-  iphone12pro: ["6 GB", "A14 Bionic"],
-  iphone12: ["4 GB", "A14 Bionic"],
-  iphone12mini: ["4 GB", "A14 Bionic"],
-  iphone11promax: ["4 GB", "A13 Bionic"],
-  iphone11pro: ["4 GB", "A13 Bionic"],
-  iphone11: ["4 GB", "A13 Bionic"],
-  iphonexsmax: ["4 GB", "A12 Bionic"],
-  iphonexs: ["4 GB", "A12 Bionic"],
-  iphonexr: ["3 GB", "A12 Bionic"],
-  iphonex: ["3 GB", "A11 Bionic"],
-  iphone8plus: ["3 GB", "A11 Bionic"],
-  iphone8: ["2 GB", "A11 Bionic"],
-  iphonese2022: ["4 GB", "A15 Bionic"],
-  iphonese3: ["4 GB", "A15 Bionic"],
-  iphonese2020: ["3 GB", "A13 Bionic"],
-  iphonese2: ["3 GB", "A13 Bionic"],
+// iPhone modeli -> protsessor taklifi. Topilmasa, bot taklif qilmaydi. iPhone'da RAM ataylab so'ralmaydi
+const APPLE_CPU: Record<string, string> = {
+  iphone16promax: "A18 Pro",
+  iphone16pro: "A18 Pro",
+  iphone16plus: "A18",
+  iphone16: "A18",
+  iphone15promax: "A17 Pro",
+  iphone15pro: "A17 Pro",
+  iphone15plus: "A16 Bionic",
+  iphone15: "A16 Bionic",
+  iphone14promax: "A16 Bionic",
+  iphone14pro: "A16 Bionic",
+  iphone14plus: "A15 Bionic",
+  iphone14: "A15 Bionic",
+  iphone13promax: "A15 Bionic",
+  iphone13pro: "A15 Bionic",
+  iphone13: "A15 Bionic",
+  iphone13mini: "A15 Bionic",
+  iphone12promax: "A14 Bionic",
+  iphone12pro: "A14 Bionic",
+  iphone12: "A14 Bionic",
+  iphone12mini: "A14 Bionic",
+  iphone11promax: "A13 Bionic",
+  iphone11pro: "A13 Bionic",
+  iphone11: "A13 Bionic",
+  iphonexsmax: "A12 Bionic",
+  iphonexs: "A12 Bionic",
+  iphonexr: "A12 Bionic",
+  iphonex: "A11 Bionic",
+  iphone8plus: "A11 Bionic",
+  iphone8: "A11 Bionic",
+  iphonese2022: "A15 Bionic",
+  iphonese3: "A15 Bionic",
+  iphonese2020: "A13 Bionic",
+  iphonese2: "A13 Bionic",
 };
-const appleSpecs = (a: Answers) => APPLE_SPECS[(a.model ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")];
+const appleCpu = (a: Answers): string | undefined => APPLE_CPU[(a.model ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")];
 
 const PRICE: Field = {
   key: "price",
@@ -118,18 +117,6 @@ const KIT_TO_DELIVERY: Field[] = [
 const IOS_FIELDS: Field[] = [
   { key: "model", label: "Modeli", required: true, max: 40, options: IOS_MODELS, ask: "Modeli? (masalan: iPhone 13 Pro)" },
   STORAGE_FIELD,
-  {
-    key: "ram",
-    label: "RAM",
-    max: 20,
-    ask: (a) => {
-      const specs = appleSpecs(a);
-      return specs
-        ? `⚡️ RAM? Taklif qilaman: ${specs[0]} (${a.model} uchun odatiy). Tasdiqlang yoki boshqasini tanlang.`
-        : "⚡️ RAM? Modelini aniqlay olmadim — o'zingiz tanlang yoki yozing.";
-    },
-    options: (a) => [...new Set([...(appleSpecs(a)?.slice(0, 1) ?? []), ...RAM_IOS])],
-  },
   COLOR,
   { key: "battery", label: "Batareya", max: 10, unit: "%", ask: "🔋 Batareya sig'imi (Battery Health)? % da, masalan: 89" },
   ...CONDITION,
@@ -141,12 +128,15 @@ const IOS_FIELDS: Field[] = [
     label: "Protsessor",
     max: 40,
     ask: (a) => {
-      const specs = appleSpecs(a);
-      return specs
-        ? `🧠 Protsessor? Taklif qilaman: ${specs[1]} (${a.model} uchun odatiy). Tasdiqlang yoki o'zingiz yozing.`
+      const cpu = appleCpu(a);
+      return cpu
+        ? `🧠 Protsessor? Taklif qilaman: ${cpu} (${a.model} uchun odatiy). Tasdiqlang yoki o'zingiz yozing.`
         : "🧠 Protsessor? Modelini aniqlay olmadim — o'zingiz yozing (masalan: A15 Bionic).";
     },
-    options: (a) => appleSpecs(a)?.slice(1) ?? [],
+    options: (a) => {
+      const cpu = appleCpu(a);
+      return cpu ? [cpu] : [];
+    },
   },
   COST,
 ];

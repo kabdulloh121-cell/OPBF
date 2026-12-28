@@ -269,7 +269,7 @@ async function askMode(ctx: MyContext) {
     [
       "➕ <b>Yangi e'lon</b>",
       "Qanday to'ldiramiz?",
-      "✍️ <b>Qo'lda</b> — post matnini to'liq o'zingiz bitta xabar qilib yozasiz, bot faqat rasm, model, narx va tannarxni so'raydi.\n📱 <b>Tezkor</b> — avval iOS yoki Android deysiz, keyin bot shu turga mos savollarni (RAM, protsessor, holat, IMEI va h.k.) birma-bir so'raydi, tayyor shablon bo'yicha post qiladi.",
+      "✍️ <b>Qo'lda</b> — post matnini to'liq o'zingiz bitta xabar qilib yozasiz, bot faqat rasm, model, narx va tannarxni so'raydi.\n📱 <b>Tezkor</b> — avval iOS yoki Android deysiz, keyin bot shu turga mos savollarni (xotira, protsessor, holat, IMEI va h.k.) birma-bir so'raydi, tayyor shablon bo'yicha post qiladi.",
     ].join("\n\n"),
     { parse_mode: "HTML", reply_markup: kb },
   );
