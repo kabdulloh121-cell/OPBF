@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { revalidateTag } from "next/cache";
 import { db } from "@/lib/db";
+import { getChannel } from "@/lib/channel-config";
 import { validExternalSecret } from "@/lib/external-auth";
 import { markExternalSold } from "@/lib/external-listings";
 import { buildCaption, channelButtons, miniAppLink } from "@/lib/channel-post";
@@ -19,7 +20,6 @@ const bodySchema = z.object({
   externalPhoneId: z.number().int().min(1),
 });
 
-const CHANNEL_ID = process.env.TELEGRAM_CHANNEL_ID?.trim() ?? "";
 const MINIAPP_URL = (process.env.MINIAPP_URL || process.env.SITE_URL || "").replace(/\/+$/, "");
 const MINIAPP_SHORT_NAME = process.env.MINIAPP_SHORT_NAME?.trim() ?? "";
 const BOT_USERNAME = process.env.NEXT_PUBLIC_BOT_USERNAME?.trim() ?? "";
@@ -43,13 +43,13 @@ export async function POST(req: Request) {
   const { sold, cancelled, soldBefore } = await markExternalSold(db, parsed.data);
   if (sold.length) {
     revalidateTag("products", { expire: 0 });
-    const setting = await getContactUsername(db);
+    const [setting, channel] = await Promise.all([getContactUsername(db), getChannel(db)]);
     for (const p of sold) {
-      if (!CHANNEL_ID || !p.telegramMessageIds[0]) continue;
+      if (!channel || !p.telegramMessageIds[0]) continue;
       const contact = setting ?? p.seller.username;
       const caption = buildCaption(p, { sellerUsername: contact, appUrl: productLink(p.slug) ?? undefined, sold: true });
       const markup = p.telegramMessageIds.length === 1 ? channelButtons(productLink(p.slug), contact, true) : undefined;
-      await editTelegramCaption(CHANNEL_ID, p.telegramMessageIds[0], caption, markup?.inline_keyboard);
+      await editTelegramCaption(channel.id, p.telegramMessageIds[0], caption, markup?.inline_keyboard);
     }
   }
   await closeAdminMessages(cancelled, "cancelled");

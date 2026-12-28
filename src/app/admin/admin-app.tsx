@@ -163,12 +163,20 @@ export function AdminApp() {
             initial={data.installments}
             onSave={(terms) => run(() => setInstallments(initData, terms))}
           />
-          <p className="mt-6 text-sm">
-            Kanalga e&apos;lon (hamma uchun): <b>{data.channelOn ? "yoqilgan" : "o'chirilgan"}</b>
-          </p>
-          <button className={`${btn} mt-3`} onClick={() => run(() => setChannel(initData, !data.channelOn))}>
-            {data.channelOn ? "O'chirish" : "Yoqish"}
-          </button>
+          {data.channel ? (
+            <>
+              <p className="mt-6 text-sm">
+                «{data.channel}» kanaliga e&apos;lon: <b>{data.channelOn ? "yoqilgan" : "o'chirilgan"}</b>
+              </p>
+              <button className={`${btn} mt-3`} onClick={() => run(() => setChannel(initData, !data.channelOn))}>
+                {data.channelOn ? "O'chirish" : "Yoqish"}
+              </button>
+            </>
+          ) : (
+            <p className="mt-6 text-sm">
+              Kanal: <b>ulanmagan</b>. Botda «📣 Kanalga e&apos;lon» tugmasini bosib ulang.
+            </p>
+          )}
         </section>
       )}
     </div>
