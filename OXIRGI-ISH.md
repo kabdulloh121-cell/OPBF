@@ -1,3 +1,45 @@
+## 2026-12-28 — 8-do'kon ("Mobile market") markaziy bot/saytga ulandi + sukuna-bot'da ham node22-shim tuzog'i topildi
+- **Nima:** Yangi telefon savdo boti `Mobile market` (`SHOP_ID=8`, workspace/telefon
+  savdo botlar oilasi) markaziy tizimga (`@Onlinephonerobot`) ulandi:
+  `src/lib/external-shops.ts`ga `8: "Mobile market"` qo'shildi, `.env`ga
+  `EXTERNAL_API_SECRET_8` yozildi (bot tarafdagi `.env` bilan bir xil qiymat).
+  Shundan keyin ikkala jarayon ham qayta ishga tushirildi: `sukuna-bot`
+  (`pm2 restart --update-env`, tsx orqali TS kodni to'g'ridan-to'g'ri o'qiydi —
+  build shart emas) va `sukuna-site` (`next build --webpack` bilan qayta build
+  + `pm2 restart --update-env`, chunki admin panelidagi do'kon nomi
+  (`shopName()`) compiled bundle ichida).
+- **Nega:** foydalanuvchi so'rovi — yangi botni "shu bot ichiga" (markaziy
+  @Onlinephonerobot'ning "🏪 Botlar" ro'yxatiga) qo'shish kerak edi, oldingi
+  sessiyada faqat kod o'zgartirilgan, build/restart qilinmagan edi.
+- **MUHIM TOPILMA (tuzoq):** `sukuna-bot`ni oddiy `pm2 restart sukuna-bot
+  --update-env` bilan ishga tushirish BOTNI YIQITDI (33 marta crash-loop,
+  `node: bad option: --env-file=.env` xatosi bilan) — chunki jarayon
+  `bash -c "node --env-file=.env ... tsx ... bot/index.ts"` ko'rinishida
+  ishga tushirilgan va `node` so'zini PATH orqali topadi; tizimning eski
+  Node v12.22.9'i `--env-file` flagini tushunmaydi. **2026-12-25'dagi
+  "Diqqat" yozuvi bu tuzoqni faqat `sukuna-site` uchun hujjatlashtirgan
+  edi — aslida `sukuna-bot` ham xuddi shu tarzda ishga tushirilgan va
+  xuddi shu tuzoqqa ega ekani endi tasdiqlandi.** To'g'ri format:
+  `PATH="/tmp/node22-shim:$PATH" pm2 restart sukuna-bot --update-env`
+  (bir xil qoida `sukuna-site` uchun ham amal qiladi). **IKKALASI HAM —
+  `sukuna-bot` VA `sukuna-site` — har doim shu shim bilan restart
+  qilinishi kerak**, oddiy `pm2 restart <nom>` emas.
+- **Qanday tekshirildi:** `sukuna-bot`ni shim bilan qayta ishga tushirgandan
+  keyin loglarda yangi "Bot ishga tushdi: @Onlinephonerobot..." yozuvi
+  (fayl mtime yangilangani bilan tasdiqlandi) va `pm2 describe` → `status:
+  online`, `unstable restarts: 0`. `sukuna-site`: `next build --webpack`
+  xatosiz (TypeScript tekshiruvi ham o'tdi), shim bilan restart, `curl
+  http://127.0.0.1:3221/` → 200, error logda faqat eski (ahamiyatsiz)
+  "package-lock.json ignored" ogohlantirishi, yangi xato yo'q. Ikkalasi
+  ham `pm2 save` bilan saqlandi.
+- **Diqqat (keyingi safar):** yangi do'kon-bot qo'shilganda (yoki
+  `external-shops.ts`/`.env` o'zgarganda), `sukuna-bot` VA `sukuna-site`
+  ikkalasini ham **albatta** `PATH="/tmp/node22-shim:$PATH"` bilan qayta
+  ishga tushiring — oddiy `pm2 restart` ikkalasini ham yiqitadi. `sukuna-site`
+  uchun bundan oldin `next build --webpack` ham kerak (kod/admin UI o'zgargan
+  bo'lsa); `sukuna-bot` uchun build shart emas (tsx to'g'ridan-to'g'ri TS
+  o'qiydi).
+
 ## 2026-12-25 — Mini App butunlay stilsiz chiqayotgan bug tuzatildi (Tailwind CSS webpack build bilan ishlamayotgan edi)
 
 - **Nima:** `postcss.config.mjs` (yangi fayl) qo'shildi, `@tailwindcss/postcss@4.3.3` `npm22 install -D` bilan o'rnatildi (`package.json`/`package-lock.json` yangilandi). `.next` keshi to'liq tozalanib (`rm -rf .next`), `node22 node_modules/.bin/next build --webpack` bilan qayta build qilindi, `sukuna-site` PM2 jarayoni `PATH="/tmp/node22-shim:$PATH" pm2 restart sukuna-site --update-env` bilan qayta ishga tushirildi.
