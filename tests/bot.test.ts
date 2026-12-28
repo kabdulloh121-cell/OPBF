@@ -510,7 +510,7 @@ test("e'lonni tahrirlash: faqat bog'liq savol so'raladi, eskirgan tugma javobni 
   tg.push(tg.press(ADMIN, "w:opt:storage:0")); // eski savol tugmasi
   await say(ADMIN, tg.text(ADMIN, "quti"), /joylaymi/);
   const captions = tg.calls.filter((c) => c.method === "sendPhoto").map((c) => String(c.body.caption));
-  assert.match(captions.at(-1)!, /Xotira: 256 GB[^]*Kam komplekt \(quti\)/);
+  assert.match(captions.at(-1)!, /Xotira: 256 GB[^]*Komplekt: To'liq emas \(quti yo'q\)/);
   await answerAll([["=w:f:repaired", /Ta'mirlanganmi/], ["=w:opt:repaired:0", /joylaymi/]]);
   assert.match(String(tg.calls.filter((c) => c.method === "sendPhoto").at(-1)!.body.caption), /Ta'mirlangan: Yo'q\n/);
 });

@@ -1,5 +1,6 @@
 // Yangi e'lon savollari: matni, tartibi va tugmalari do'kon botlari bilan bir xil (dokon-botlar, mbromobile/src/bot.js).
 // U yerda savol o'zgarsa, shu faylni ham yangilang.
+import { KIT_PARTIAL } from "../src/lib/listing-details";
 import type { Draft } from "./drafts";
 
 export type Answers = Record<string, string | null | undefined>;
@@ -94,13 +95,13 @@ const CONDITION: Field[] = [
   },
 ];
 const KIT_TO_DELIVERY: Field[] = [
-  { key: "kit", label: "Komplekt", options: ["Full komplekt", "Kam komplekt"], max: 20, ask: "📦 Karobka va komplekt?" },
+  { key: "kit", label: "Komplekt", options: ["Full komplekt", KIT_PARTIAL], max: 20, ask: "📦 Karobka va komplekti to'liqmi?" },
   {
     key: "kit_detail",
     label: "Nimasi yo'q",
     max: 100,
-    condition: (a) => a.kit === "Kam komplekt",
-    ask: "Nimasi yo'q? (masalan: zaryadlovchi yo'q)",
+    condition: (a) => a.kit === KIT_PARTIAL,
+    ask: "Nimasi yo'q? (masalan: quti, zaryadlovchi)",
   },
   {
     key: "imei_registered",

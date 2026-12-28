@@ -21,7 +21,13 @@ export type ListingDetails = {
 const withDetail = (value: string, detail?: string | null) => (detail ? `${value} (${detail})` : value);
 
 export const repairedText = (d: ListingDetails) => (d.repaired ? withDetail(d.repaired, d.repaired_detail) : null);
-export const kitText = (d: ListingDetails) => (d.kit ? withDetail(d.kit, d.kit_detail) : null);
+// Nimasi yo'qligi aniq yoziladi: «To'liq emas (quti yo'q)». Admin «yo'q» so'zini yozmagan bo'lsa, qo'shib qo'yiladi
+export const KIT_PARTIAL = "To'liq emas";
+export function kitText(d: ListingDetails) {
+  const detail = d.kit === KIT_PARTIAL && d.kit_detail?.trim();
+  if (!detail) return d.kit ?? null;
+  return withDetail(KIT_PARTIAL, /yo.?q|bor$|emas$|siz$/i.test(detail) ? detail : `${detail} yo'q`);
+}
 export const imeiText = (d: ListingDetails) =>
   d.imei_registered ? (d.imei_registered === "Ha" ? "✅ Ro'yxatdan o'tgan" : "❌ Ro'yxatdan o'tmagan") : null;
 export const batteryText = (battery: string | null | undefined, d: ListingDetails) => [battery, d.battery_condition].filter(Boolean).join(", ") || null;
