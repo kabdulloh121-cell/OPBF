@@ -193,7 +193,7 @@ const MENU = {
   contact: "✉️ Aloqa",
   app: "🛍 Mini App",
   help: "ℹ️ Yordam",
-  // "Telefon savdo botlari" oilasidagi 7 ta mustaqil do'kon-botdan API orqali kelgan,
+  // "Telefon savdo botlari" oilasidagi mustaqil do'kon-botlardan API orqali kelgan,
   // hali tasdiqlanmagan e'lonlar (odatda tasdiqlash so'rovi darhol xabar bilan keladi,
   // bu tugma faqat o'tkazib yuborilgan/ko'milib qolgan holatlar uchun).
   pending: "📨 Kutilayotgan e'lonlar",
@@ -527,12 +527,13 @@ async function showPendingExternalList(ctx: MyContext) {
 // ---------- "🏪 Botlar" — telefon savdo botlari oilasi ----------
 
 const NEXT_SHOP_ID_KEY = "externalNextShopId";
-const FIRST_FREE_SHOP_ID = 8; // 1-7 band (mbromobile...samsungchi)
 
 // Har chaqirilganda raqamni oshirib qaytaradi — ikki marta bir xil ID berilmasligi uchun.
+// Do'kon EXTERNAL_SHOPS'ga qo'lda qo'shilgan bo'lsa, hisoblagich orqada qoladi: band raqamlardan keyingisi olinadi.
 async function takeNextShopId() {
   const row = await db.setting.findUnique({ where: { key: NEXT_SHOP_ID_KEY } });
-  const current = row ? Number(row.value) : FIRST_FREE_SHOP_ID;
+  const firstFree = Math.max(...Object.keys(EXTERNAL_SHOPS).map(Number)) + 1;
+  const current = Math.max(Number(row?.value) || 0, firstFree);
   await db.setting.upsert({
     where: { key: NEXT_SHOP_ID_KEY },
     update: { value: String(current + 1) },

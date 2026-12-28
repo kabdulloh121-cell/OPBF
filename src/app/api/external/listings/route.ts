@@ -12,7 +12,7 @@ import { MAX_PRICE, MAX_USD } from "@/lib/money";
 import { pendingListingText, pendingListingButtons } from "@/lib/external-listing-view";
 import { editTelegramMessage, sendTelegramMessage, sendTelegramPhoto, sendTelegramMediaGroup, externalAdminIds } from "@/lib/telegram-notify";
 
-// "Telefon savdo botlari" oilasidagi 7 ta mustaqil do'kon-bot shu yo'lga yangi e'lon
+// "Telefon savdo botlari" oilasidagi mustaqil do'kon-bot shu yo'lga yangi e'lon
 // yuborganda chaqiradi. Rasm+ma'lumot qabul qilinadi, @Onlinephonerobot adminlariga
 // tasdiqlash so'rovi bilan yuboriladi. Hech narsa hali Mini App'ga/kanalga CHIQMAYDI —
 // bot/index.ts'dagi "ext:approve" tugmasi bosilgandagina Product yaratiladi.

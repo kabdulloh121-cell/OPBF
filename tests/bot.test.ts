@@ -10,6 +10,7 @@ import { changePrice, nextOldPrice } from "../src/lib/pricing";
 import { getUsdRate, setUsdRate } from "../src/lib/usd";
 import { searchProductIds, searchWords } from "../src/lib/search";
 import { acceptListing, markExternalSold, removeExternal, updateExternalPrice, type NewListing } from "../src/lib/external-listings";
+import { EXTERNAL_SHOPS } from "../src/lib/external-shops";
 import { FakeTelegram } from "./fake-telegram";
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -270,6 +271,36 @@ test("pastki panel: admin hamma tugmani, e'lon paytida faqat bekor qilishni, xar
   assert.equal(await db.botDraft.count(), 0);
   await send(ADMIN, "⚙️ Boshqaruv", /Boshqaruv/);
   assert.match(JSON.stringify((await send(BUYER, "/start", /Salom/)).body.reply_markup), /inline_keyboard.*web_app/);
+});
+
+test("«Botlar» hamma do'konni ko'rsatadi va yangi botga band raqam bermaydi", async () => {
+  await startBot();
+  const last = Math.max(...Object.keys(EXTERNAL_SHOPS).map(Number));
+  const newBot = async () => {
+    for (const [update, expect] of [
+      [tg.press(ADMIN, "shop:new"), /papka nomini/],
+      [tg.text(ADMIN, "yangibot"), /tokenini yozing/],
+      [tg.text(ADMIN, "123456789:AAabcdefghijklmnopqrstuvwx"), /Admin Telegram ID/],
+    ] as const) {
+      const at = tg.calls.length;
+      tg.push(update);
+      await tg.waitFor(ADMIN, expect, at);
+    }
+    const at = tg.calls.length;
+    tg.push(tg.text(ADMIN, "555"));
+    return String((await tg.waitFor(ADMIN, /SHOP_ID=/, at)).body.text).match(/SHOP_ID=(\d+)/)?.[1];
+  };
+
+  const at = tg.calls.length;
+  tg.push(tg.text(ADMIN, "🏪 Botlar"));
+  const menu = JSON.stringify((await tg.waitFor(ADMIN, /Telefon savdo botlari/, at)).body.reply_markup);
+  for (const [id, name] of Object.entries(EXTERNAL_SHOPS)) assert.ok(menu.includes(`${id}. ${name}`), name);
+
+  assert.equal(await newBot(), String(last + 1), "hisoblagich hali yo'q");
+  assert.equal(await newBot(), String(last + 2), "raqam takrorlanmaydi");
+  // Do'konlar ro'yxatga qo'lda qo'shilib, hisoblagich orqada qolgan
+  await db.setting.update({ where: { key: "externalNextShopId" }, data: { value: "8" } });
+  assert.equal(await newBot(), String(last + 1), "hisoblagich orqada");
 });
 
 test("narx so'ralganda bekor qilingach, yozilgan matn narx deb olinmaydi", async () => {
