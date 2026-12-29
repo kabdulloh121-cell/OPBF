@@ -26,7 +26,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // api/external bu yerga KIRMASLIGI SHART: proxy so'rov matnining faqat birinchi 10 MB ini o'tkazadi, ko'p rasmli e'lon
-  // buzilib qoladi. Uning cheklovi alohida: src/lib/external-auth.ts
-  matcher: ["/((?!_next/static|api/external|api/health).*)"],
+  matcher: ["/((?!_next/static|api/health).*)"],
 };

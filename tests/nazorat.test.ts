@@ -13,6 +13,7 @@ const at = (...p: string[]) => path.join(dir, ...p);
 let server: Server;
 let base = "";
 let site = 200;
+let gate = "";
 let telegramDown = false;
 let sent: { chat_id: string; text: string }[] = [];
 let pending: Record<string, number> = {};
@@ -30,7 +31,7 @@ function writePm2() {
 // Skriptni bir marta ishga tushiradi (cron'dagi bir daqiqa); `minutes` holatni o'shancha daqiqa oldinga suradi
 async function minute(times = 1, ...args: string[]) {
   let out = "";
-  const env = { ...process.env, NAZORAT_ROOT: at("sukuna"), NAZORAT_HOLAT: at("holat.json"), NAZORAT_SAYT: base, NAZORAT_CHAT_ID: "77", PM2_HOME: dir, PM2_BIN: at("pm2") };
+  const env = { ...process.env, NAZORAT_ROOT: at("sukuna"), NAZORAT_HOLAT: at("holat.json"), NAZORAT_SAYT: base, NAZORAT_DOKON: gate, NAZORAT_CHAT_ID: "77", PM2_HOME: dir, PM2_BIN: at("pm2") };
   for (let i = 0; i < times; i++) {
     writePm2();
     if (existsSync(at("holat.json"))) {
@@ -69,6 +70,7 @@ before(async () => {
 
 beforeEach(() => {
   site = 200;
+  gate = base;
   telegramDown = false;
   sent = [];
   pending = {};
@@ -184,5 +186,20 @@ test("PM2 o'chsa bitta xabar, `pm2` chaqirilmaydi; qaytgach botlar haqida ortiqc
   writeFileSync(at("pm2.pid"), String(process.pid));
   await minute(3);
   assert.equal(sent.length, 2);
+  assert.match(sent[1].text, /Yana ishlayapti/);
+});
+
+test("asosiy bot yoniq, lekin do'kon botlarini qabul qilmayapti: xabar keladi; hali eski bot ishlayotgan bo'lsa, kelmaydi", async () => {
+  gate = "http://127.0.0.1:1";
+  await minute(3);
+  assert.equal(sent.length, 0, "port hali biror marta ochilmagan");
+  gate = base;
+  await minute();
+  gate = "http://127.0.0.1:1";
+  await minute(3);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /Asosiy bot \(sukuna-bot\): yoniq, lekin do'kon botlaridan hech narsa qabul qilmayapti/);
+  gate = base;
+  await minute();
   assert.match(sent[1].text, /Yana ishlayapti/);
 });

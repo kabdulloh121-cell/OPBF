@@ -159,6 +159,38 @@ model ExternalListing {
   @@index([shopId, externalPhoneId])
 }
 
+// Do'kon sotuvdagi telefon narxini o'zgartirsa, admin tasdiqlaguncha shu yerda kutadi. Bitta telefonda ko'pi bilan
+// bitta kutayotgan narx bo'ladi. Bir do'konning narxlari adminga bitta xabarda (batch) boradi (src/lib/external-prices.ts)
+model ExternalPriceBatch {
+  id               String                @id @default(cuid())
+  shopId           Int
+  shopName         String
+  notifiedMessages Json                  @default("[]")
+  createdAt        DateTime              @default(now())
+  changes          ExternalPriceChange[]
+
+  @@index([shopId, createdAt])
+}
+
+model ExternalPriceChange {
+  id         String             @id @default(cuid())
+  batchId    String
+  batch      ExternalPriceBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  productId  String
+  name       String
+  price      Int // do'konning yangi narxi, ustamasiz
+  currency   String // "UZS" | "USD"
+  status     String             @default("pending") // pending | approved | rejected | cancelled
+  result     String? // yakuni: xabarda telefon nomi yonida chiqadi
+  reviewedBy BigInt?
+  reviewedAt DateTime?
+  createdAt  DateTime           @default(now())
+
+  @@index([batchId])
+  @@index([status])
+  @@index([productId, status])
+}
+
 // Sotuvlar tarixi (statistika uchun). Telefon o'chirilsa ham qoladi, shuning uchun Product'ga bog'lanmagan;
 // "Yana sotuvda" bosilsa, sotuv bekor bo'lib, qatori o'chadi
 model Sale {

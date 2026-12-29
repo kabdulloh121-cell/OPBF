@@ -43,13 +43,21 @@ Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: «Tezkor»
 - Taklif hamma superadminga rasmlari bilan boradi: **Yozish**, **Kerak emas** (egasiga bot javob yozadi), **Sotib oldim, e'longa qo'yish** (rasm, model va xotira tayyor e'lon boshlanadi, tannarx va sotuv narxini admin yozadi). Birinchi bosgan admin hisoblanadi.
 - Javobsiz takliflar «📨 Kutilayotgan e'lonlar»da turadi. Bir odam bir vaqtda 3 ta, bir kunda 5 ta taklif yubora oladi. Superadminda bu tugma chiqmaydi.
 
+## Do'kon botlari
+
+- 13 ta do'kon boti faqat shu bot bilan ishlaydi, saytga o'zi hech narsa yozmaydi (`bot/shop-server.ts`).
+- Yangi telefon va sotuvdagi telefonning yangi narxi admin tasdiqlagach saytga chiqadi. Tasdiqlanguncha saytda eski narx turadi. Ustama saqlanadi.
+- Bir do'konning kutayotgan narxlari bitta xabarga yig'iladi (8 tagacha): har birini alohida yoki hammasini birdan tasdiqlash mumkin. Narx yana o'zgarsa, o'sha xabar yangilanadi. Do'kon eski narxiga qaytarsa yoki telefon sotilsa, so'rov o'zi yopiladi.
+- «Sotildi» va «Sotuvdan olindi» darhol bajariladi, adminlarga xabar boradi.
+- Javobsiz so'rovlar «📨 Kutilayotgan e'lonlar»da turadi. Bot o'chib yonsa, yetmay qolgan so'rovlarni o'zi yuboradi.
+
 ## Dollar narxi
 
 - Narxni so'mda (`12,5 mln`) yoki dollarda (`350$`) yozish mumkin. Valyutasiz kichik son (`350`, `1200`) yozilsa, bot so'mmi yoki dollarmi deb so'raydi.
 - Kursni admin o'zi kiritadi: `/kurs`, ⚙️ Boshqaruv → «Dollar kursi» yoki Mini App → Admin → Sozlamalar. Kurs kiritilmaguncha dollarda narx qo'yib bo'lmaydi (bot shu joyda kursni so'raydi).
 - Xaridor ikkala narxni ko'radi: `350 $ ≈ 4 235 000 so'm` (1 000 so'mgacha yaxlitlanadi). Filtr, tartiblash va bo'lib to'lash hisobi so'mdagi narx bo'yicha ishlaydi.
 - Kurs o'zgarsa, dollarli telefonlarning so'mdagi narxi darhol, kanaldagi e'lonlari birin-ketin (har biri 3 soniya) yangilanadi. So'mda narxlangan telefonlar o'zgarmaydi. Kurs o'zgarishi «Chegirma» chiqarmaydi: chegirma dollardagi narx tushganda chiqadi.
-- Do'kon-botlar `/api/external/listings` va `/api/external/price` ga narx valyutasini yuboradi (`currency: "USD"` bo'lsa, ustama ham dollarda). Yozilmasa, so'm deb olinadi; 100 000 dan kichik bo'lsa, narxni admin aniqlaydi.
+- Do'kon-botlar asosiy botga narxni valyutasi bilan yuboradi (`currency: "USD"` bo'lsa, ustama ham dollarda). Yozilmasa, so'm deb olinadi; 100 000 dan kichik bo'lsa, narxni admin aniqlaydi.
 - Navbatdagi e'lonning valyutasi almashsa, avtomatik ustama bekor bo'ladi: yakuniy narxni admin yozadi.
 
 ## Bir vaqtda ishlash va qayta ishga tushish

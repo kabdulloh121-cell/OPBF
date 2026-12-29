@@ -2,7 +2,7 @@
 //   * * * * * NAZORAT_CHAT_ID=<Telegram ID> PM2_HOME=<.pm2 papkasi> <node22> <sayt papkasi>/deploy/nazorat.mjs >> <log> 2>&1
 // Qo'lda: `--holat` hozirgi holatni ko'rsatadi, `--sinov` Telegram'ga sinov xabari yuboradi (ikkalasi ham holatni o'zgartirmaydi).
 //
-// Kuzatiladi: sayt (bazasi bilan), asosiy bot va PM2'dagi hamma do'kon boti (papkasidagi .env da SHOP_ID bori). Yangi qo'shilgan
+// Kuzatiladi: sayt (bazasi bilan), asosiy bot (do'kon botlari yuboradigan porti ham) va PM2'dagi hamma do'kon boti (papkasidagi .env da SHOP_ID bori). Yangi qo'shilgan
 // bot o'zi ro'yxatga kiradi. Har uzilish uchun ikkita xabar: to'xtaganda va tiklanganda.
 // Ko'ra olmaydi: butun server yoki uning interneti o'chsa, bu skript ham ishlamaydi.
 import { execFile } from "node:child_process";
@@ -17,6 +17,7 @@ const PM2_HOME = process.env.PM2_HOME || path.join(homedir(), ".pm2");
 const STATE = process.env.NAZORAT_HOLAT || path.join(PM2_HOME, "nazorat-holat.json");
 const SITE = "sukuna-site";
 const MAIN = "sukuna-bot";
+const SHOP_GATE = process.env.NAZORAT_DOKON; // sinov uchun; odatda asosiy botning .env idagi port
 const SITE_LOCAL = process.env.NAZORAT_SAYT || "http://127.0.0.1:3221";
 
 const FAILS = 2; // ketma-ket shuncha tekshiruv: yangilash paytidagi qisqa restart uchun xabar kelmaydi
@@ -114,6 +115,14 @@ async function botProblem(token) {
   return null;
 }
 
+// Do'kon botlari asosiy botga shu port orqali yuboradi. Port hali biror marta ochilmagan bo'lsa (yangilash paytidagi
+// eski bot), xabar berilmaydi
+async function gateProblem(row, wasOpen) {
+  const why = await opens(SHOP_GATE || `http://127.0.0.1:${env.SHOP_API_PORT || 3222}`);
+  row.gate = !why || wasOpen;
+  return why && wasOpen ? { text: "yoniq, lekin do'kon botlaridan hech narsa qabul qilmayapti", need: FAILS } : null;
+}
+
 const readState = () => {
   try {
     return JSON.parse(readFileSync(STATE, "utf8"));
@@ -147,7 +156,11 @@ async function check(state, now) {
         const text = await siteProblem();
         return { ...row, problem: text && { text, need: FAILS } };
       }
-      return { ...row, problem: await botProblem(name === MAIN ? TOKEN : readEnv(p.dir).BOT_TOKEN) };
+      if (name === MAIN) {
+        const gate = await gateProblem(row, !!state[name]?.gate);
+        return { ...row, problem: (await botProblem(TOKEN)) ?? gate };
+      }
+      return { ...row, problem: await botProblem(readEnv(p.dir).BOT_TOKEN) };
     }),
   );
   return [{ name: "pm2", label: "PM2 (hamma bot va sayt)", problem: null }, ...results];
@@ -168,7 +181,7 @@ async function run() {
   const up = [];
   for (const r of results) {
     const old = state[r.name] ?? {};
-    const row = { shop: r.shop, restarts: r.restarts };
+    const row = { shop: r.shop, restarts: r.restarts, gate: r.gate ?? old.gate };
     if (r.problem) {
       row.fails = (old.fails ?? 0) + 1;
       row.since = old.since ?? now;
