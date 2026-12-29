@@ -233,10 +233,10 @@ function advance(d: Draft) {
 
 function draftDetails(d: Draft): ListingDetails {
   if (!d.platform) return {};
-  const { battery_condition, condition, repaired, repaired_detail, faceid, truetone, fingerprint, kit, kit_detail, imei_registered, installment, delivery } = d.answers;
+  const { battery_condition, condition, repaired, repaired_detail, faceid, truetone, fingerprint, kit, kit_detail, warranty, imei_registered, installment, delivery } = d.answers;
   return {
     platform: d.platform,
-    battery_condition, condition, repaired, repaired_detail, faceid, truetone, fingerprint, kit, kit_detail, imei_registered, installment, delivery,
+    battery_condition, condition, repaired, repaired_detail, faceid, truetone, fingerprint, kit, kit_detail, warranty, imei_registered, installment, delivery,
   };
 }
 
@@ -503,7 +503,9 @@ async function approveListing(ctx: MyContext, listing: ExternalListing, money: M
           storage: listing.storage,
           ram: listing.ram,
           color: listing.color,
-          condition: listing.condition === "USED" ? "USED" : "NEW",
+          // Yangi javobli do'kon boti holatni aytmagan bo'lsa, telefon «Yangi» deb ko'rsatilmaydi
+          condition: listing.condition === "USED" || (listing.details && !listing.condition) ? "USED" : "NEW",
+          details: listing.details ?? undefined,
           description: listing.description,
           screen: listing.screen,
           camera: listing.camera,
@@ -715,6 +717,9 @@ async function refreshChannelPosts(only: Prisma.ProductWhereInput = {}) {
 }
 
 const RATE_IN_CHANNEL_KEY = "usdRateInChannel"; // kanaldagi e'lonlar qaysi kurs bilan yozilgan
+// Post ko'rinishi o'zgarganda shu raqam oshiriladi: kanaldagi sotuvdagi e'lonlar bir marta yangi ko'rinishga o'tadi
+const POST_STYLE = "2";
+const POST_STYLE_KEY = "postStyleInChannel";
 const RATE_CHECK_MS = 60_000;
 let syncingRate = false;
 
@@ -725,6 +730,10 @@ async function syncChannelRate() {
   syncingRate = true;
   try {
     if (!(await getChannel(db))) return;
+    if ((await db.setting.findUnique({ where: { key: POST_STYLE_KEY } }))?.value !== POST_STYLE) {
+      await refreshChannelPosts();
+      await saveSetting(POST_STYLE_KEY, POST_STYLE);
+    }
     for (;;) {
       const rate = await getUsdRate(db);
       const done = await db.setting.findUnique({ where: { key: RATE_IN_CHANNEL_KEY } });

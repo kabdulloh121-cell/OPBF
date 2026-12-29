@@ -140,8 +140,9 @@ test("«Sotib oldim»: rasm, model va xotira tayyor e'lon boshlanadi va bitta te
   await skip("condition", /mirlanganmi/);
   await skip("repaired", /Face ID/);
   await skip("faceid", /True Tone/);
-  await skip("truetone", /Karobka/);
-  await skip("kit", /IMEI/);
+  await skip("truetone", /Komplekti/);
+  await skip("kit", /kafolat beradimi/);
+  await skip("warranty", /IMEI/);
   await skip("imei_registered", /Sotuv narxi/);
   await admin("5,5 mln", /Bo'lib/);
   await skip("installment", /Yetkazib/);

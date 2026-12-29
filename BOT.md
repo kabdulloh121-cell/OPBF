@@ -31,6 +31,8 @@ Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: «Tezkor»
 
 - **✍️ Qo'lda**: rasm → model → post matni → narx → tannarx. Menyusiz rasm yuborilsa, shu usul boshlanadi.
 - **📱 Tezkor**: iOS yoki Android → rasm → xotira, RAM (faqat Android), holat, komplekt, IMEI va h.k. Savollar `bot/listing-fields.ts` da, do'kon botlaridan (`dokon-botlar`) olingan: u yerda o'zgarsa, bu yerda ham yangilang.
+- Kanaldagi post ko'rinishi `src/lib/channel-post.ts` da. O'zgarsa, `bot/index.ts` dagi `POST_STYLE` ni oshiring: bot sotuvdagi e'lonlarni kanalda o'zi yangilaydi (har biri 3 soniya).
+- Eski do'kon e'lonida xato yozuv bo'lsa: 📋 Ro'yxat → «Tavsifini o'zgartirish». `Komplekt: ...`, `Kafolat: ...`, `IMEI: ...` qatorlari oxirida tursa, postda xususiyatlar qatoriga chiqadi.
 - Tannarx alohida jadvalda (`ProductCost`), faqat botda adminga ko'rinadi. Kanalga va Mini App'ga chiqmaydi.
 - **📝 Post sozlamalari** (📣 Kanalga e'lon ichida va e'lonni ko'rib chiqishda): har post oxiridagi do'kon nomi, username va telefon.
 - Kanal ulangan bo'lsa, 1024 belgidan uzun post joylanmaydi (Telegram chegarasi).

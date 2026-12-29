@@ -10,6 +10,8 @@ import { changePrice, nextOldPrice } from "../src/lib/pricing";
 import { getUsdRate, setUsdRate } from "../src/lib/usd";
 import { searchProductIds, searchWords } from "../src/lib/search";
 import { acceptListing, markExternalSold, removeExternal, updateExternalPrice, type NewListing } from "../src/lib/external-listings";
+import { buildCaption } from "../src/lib/channel-post";
+import { kitText } from "../src/lib/listing-details";
 import { EXTERNAL_SHOPS } from "../src/lib/external-shops";
 import { FakeTelegram } from "./fake-telegram";
 
@@ -97,6 +99,7 @@ beforeEach(async () => {
   await db.botDraft.deleteMany();
   await db.member.deleteMany();
   await db.setting.deleteMany();
+  await db.setting.create({ data: { key: "postStyleInChannel", value: "2" } }); // eski postlarni yangilash faqat o'z testida
   tg.fileDelayMs = 0;
   tg.photoDelayMs = 0;
   tg.editDelaysMs = [];
@@ -435,25 +438,26 @@ async function answerAll(steps: [string, RegExp][]) {
 
 const IPHONE: [string, RegExp][] = [
   ["=w:mode:smart", /Qaysi turi/],
-  ["=w:mode:ios", /1\/18\./],
+  ["=w:mode:ios", /1\/19\./],
 ];
 const IPHONE_ANSWERS: [string, RegExp][] = [
-  ["=w:photos-done", /2\/18\. Modeli\?/],
-  ["=w:opt:model:3", /3\/18\. 💾 Xotira/],
-  ["=w:opt:storage:4", /4\/18\. 🎨/], // iPhone'da RAM so'ralmaydi
-  ["Ko'k", /5\/18\. 🔋/],
-  ["89", /6\/18\. ✨/],
-  ["=w:opt:condition:1", /7\/18\. 🛠/],
-  ["=w:opt:repaired:1", /8\/18\. Nimasi almashgan/],
-  ["ekran", /9\/18\. 🔐/],
-  ["=w:opt:faceid:0", /10\/18\. True Tone/],
-  ["=w:skip:truetone", /11\/18\. 📦/],
-  ["=w:opt:kit:0", /13\/18\. 📄/],
-  ["=w:opt:imei_registered:0", /14\/18\. 💰/],
-  ["8.5 mln", /15\/18\. 💳/],
-  ["=w:opt:installment:0", /16\/18\. 🚚/],
-  ["=w:opt:delivery:0", /17\/18\. 🧠.*A15 Bionic/],
-  ["=w:opt:processor:0", /18\/18\. 🔒/],
+  ["=w:photos-done", /2\/19\. Modeli\?/],
+  ["=w:opt:model:3", /3\/19\. 💾 Xotira/],
+  ["=w:opt:storage:4", /4\/19\. 🎨/], // iPhone'da RAM so'ralmaydi
+  ["Ko'k", /5\/19\. 🔋/],
+  ["89", /6\/19\. ✨/],
+  ["=w:opt:condition:1", /7\/19\. 🛠/],
+  ["=w:opt:repaired:1", /8\/19\. Nimasi almashgan/],
+  ["ekran", /9\/19\. 🔐/],
+  ["=w:opt:faceid:0", /10\/19\. True Tone/],
+  ["=w:skip:truetone", /11\/19\. 📦/],
+  ["=w:opt:kit:0", /13\/19\. 🛡/],
+  ["=w:opt:warranty:3", /14\/19\. 📄/],
+  ["=w:opt:imei_registered:0", /15\/19\. 💰/],
+  ["8.5 mln", /16\/19\. 💳/],
+  ["=w:opt:installment:0", /17\/19\. 🚚/],
+  ["=w:opt:delivery:0", /18\/19\. 🧠.*A15 Bionic/],
+  ["=w:opt:processor:0", /19\/19\. 🔒/],
   ["7 900 000", /Kutilayotgan foyda: <b>600 000 so'm/],
 ];
 
@@ -480,18 +484,19 @@ test("tezkor e'lon: do'kon botlaridagi savollar, kanaldagi ko'rinish va saqlanga
       "🛠 Ta'mirlangan: Ha (ekran)",
       "🔐 Face ID: ✅ Ishlaydi | True Tone: —",
       "📦 Komplekt: Full komplekt",
+      "🛡 Kafolat: do'kondan 30 kun",
       "📄 IMEI: ✅ Ro'yxatdan o'tgan",
       "",
       "💰 Narxi: <b>8 500 000 so'm</b>",
       "💳 Bo'lib to'lash: Bor",
       "🚚 Yetkazib berish: Bor",
       "",
-      "#iPhone #iPhone13Pro #sotiladi",
-      "",
       "📍 MARKAZ &lt;1&gt;",
       "",
       "📲 @sotuvchi",
       "☎ 90 841-38-18",
+      "",
+      "#iPhone13Pro",
     ].join("\n"),
   );
   assert.match(JSON.stringify(post.body.reply_markup), /^\{"inline_keyboard":\[\[\{"text":"🛒 Olaman","url":"[^"]*startapp=p_iphone-13-pro[^"]*"\}\]\]\}$/);
@@ -508,8 +513,8 @@ test("e'lonni tahrirlash: faqat bog'liq savol so'raladi, eskirgan tugma javobni 
   await answerAll(IPHONE_ANSWERS);
   await answerAll([
     ["=w:edit", /Nimani o'zgartiramiz/],
-    ["=w:f:kit", /📦 Karobka/],
-    ["=w:opt:kit:1", /Nimasi yo'q/],
+    ["=w:f:kit", /📦 Komplekti/],
+    ["=w:opt:kit:2", /Nimasi yo'q/],
   ]);
   tg.push(tg.press(ADMIN, "w:opt:storage:0")); // eski savol tugmasi
   await say(ADMIN, tg.text(ADMIN, "quti"), /joylaymi/);
@@ -616,7 +621,7 @@ test("eski nusxalar qolgan bo'lsa, «Sotildi» hammasini yopadi va bitta sotuv y
 
 test("navbatda eskidan qolgan takror e'lon tasdiqlansa, ikkinchi telefon yaratilmaydi", async () => {
   const listing = await sendNew();
-  const twin = await db.externalListing.create({ data: { ...listing, id: undefined, notifiedMessages: [], imageIds: [] } });
+  const twin = await db.externalListing.create({ data: { ...listing, details: undefined, id: undefined, notifiedMessages: [], imageIds: [] } });
   await startBot();
   await pressAndWait(`ext:approve:${listing.id}`, /Mini App'ga qo'shildi/);
   await pressAndWait(`ext:approve:${twin.id}`, /allaqachon sotuvda/);
@@ -938,4 +943,68 @@ test("do'kon boti valyuta yubora boshlasa: navbatdagi so'mli ustama dollarga qo'
   await pressAndWait(`ext:approve:${old.id}`, /valyutasi noaniq/);
   await sayAndWait("5 mln", /narxi: 5 000 000/);
   assert.equal((await updateExternalPrice(db, other, 400, "USD")).kind, "same");
+});
+
+test("do'kondan kelgan javoblar kanalda o'z qatorida chiqadi; holat aytilmasa, «Yangi» deyilmaydi", async () => {
+  const details = { platform: "ios", condition: "Ideal 10/10", kit: "Faqat telefon", warranty: "30 kun", imei_registered: "Ha", delivery: "Bor" };
+  const over = { condition: "USED", color: "Graphite", battery: "74%", details };
+  const listing = await sendNew(over);
+  assert.equal((await send({ ...over, details: Object.fromEntries(Object.entries(details).reverse()) })).kind, "pending", "aynan shu e'lon qayta kelsa, yangisi ochilmaydi");
+  await startBot();
+  const at = tg.calls.length;
+  await pressAndWait(`ext:approve:${listing.id}`, /Mini App'ga qo'shildi/);
+  const caption = String(tg.calls.slice(at).find((c) => c.method === "sendPhoto" && c.body.caption)?.body.caption ?? buildCaption(await db.product.findFirstOrThrow(), { footer: { shop: null, username: null, phone: null } }));
+  assert.equal(
+    caption,
+    [
+      "🍏 <b>iPhone 14 Pro</b>",
+      "",
+      "💾 Xotira: 256 GB",
+      "🎨 Rangi: Graphite",
+      "🔋 Batareya: 74%",
+      "✨ Holati: Ideal 10/10",
+      "📦 Komplekt: Faqat telefon",
+      "🛡 Kafolat: do'kondan 30 kun",
+      "📄 IMEI: ✅ Ro'yxatdan o'tgan",
+      "",
+      "💰 Narxi: <b>8 900 000 so'm</b>",
+      "🚚 Yetkazib berish: Bor",
+      "",
+      "#iPhone14Pro",
+    ].join("\n"),
+  );
+  const own = await sendNew({ externalPhoneId: 79, description: "O'zim yozdim", details: {} });
+  await pressAndWait(`ext:approve:${own.id}`, /Mini App'ga qo'shildi/);
+  const p = await db.product.findFirstOrThrow({ where: { externalPhoneId: 79 } });
+  assert.equal(p.condition, "USED");
+  assert.match(buildCaption(p, { footer: { shop: null, username: null, phone: null } }), /^🔥 <b>IPHONE 14 PRO<\/b> 🔥\n\nO'zim yozdim\n\n💰/);
+});
+
+test("eski do'kon e'loni: tavsif oxiridagi komplekt, kafolat va IMEI xususiyatlar qatoriga chiqadi", () => {
+  const post = (description: string) =>
+    buildCaption({ name: "iPhone 12 Pro", price: 1, condition: "USED", description }, { footer: { shop: null, username: null, phone: null } });
+  assert.match(
+    post("Zo'r telefon\nKomplekt: Faqat telefon\nKafolat: do'kondan 30 kun\nIMEI: ro'yxatdan o'tgan"),
+    /Holati: Ishlatilgan\n📦 Komplekt: Faqat telefon\n🛡 Kafolat: do'kondan 30 kun\n📄 IMEI: ✅ Ro'yxatdan o'tgan\n\n💰[^]*so'm<\/b>\n\nZo'r telefon\n\n#iPhone12Pro$/,
+  );
+  assert.match(post("Komplekt: bor\noxirgi qator"), /💰[^]*Komplekt: bor\noxirgi qator/); // oxirida turmasa, tegilmaydi
+});
+
+test("komplekt: kafolat haqidagi yoki uzun yozuvga «yo'q» qo'shilmaydi", () => {
+  const kit = (kit_detail: string) => kitText({ kit: "To'liq emas", kit_detail });
+  assert.equal(kit("quti"), "To'liq emas (quti yo'q)");
+  assert.equal(kit("Garatiya 30 kun"), "To'liq emas (Garatiya 30 kun)");
+});
+
+test("yangilangandan keyin kanaldagi sotuvdagi e'lonlar bir marta yangi ko'rinishga o'tadi", async () => {
+  await db.setting.deleteMany({ where: { key: "postStyleInChannel" } });
+  await addPhone("poco");
+  let at = await startBot();
+  await tg.waitCount("editMessageCaption", 1, at);
+  assert.match(tg.captions.get(77)!, /^🤖 <b>Poco X6<\/b>/);
+  for (let i = 0; i < 100 && !(await db.setting.count({ where: { key: "postStyleInChannel" } })); i++) await new Promise((r) => setTimeout(r, 20));
+  await stopBot("SIGKILL");
+  at = await startBot();
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(tg.calls.slice(at).filter((c) => c.method === "editMessageCaption").length, 0);
 });

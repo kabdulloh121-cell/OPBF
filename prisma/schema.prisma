@@ -146,6 +146,7 @@ model ExternalListing {
   battery         String?
   processor       String?
   installment     Boolean  @default(false)
+  details         Json? // ListingDetails; null: do'kon boti hali eski, javoblar description ichida
   imageIds        String[] @default([])
   status          String   @default("pending") // pending | approved | rejected | cancelled
   productId       String?
