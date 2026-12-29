@@ -776,8 +776,10 @@ const CHANNEL_EDIT_GAP_MS = 3000; // Telegram kanalda daqiqasiga taxminan 20 ta 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Aloqa username'i yoki kurs o'zgarganda sotuvdagi telefonlarning kanal e'lonlarini ham yangilaydi (fonda, sekin)
+// Yangilanmay qolgan e'lonlar ID'larini qaytaradi
 async function refreshChannelPosts(only: Prisma.ProductWhereInput = {}) {
-  if (!(await getChannel(db))) return;
+  const failed: string[] = [];
+  if (!(await getChannel(db))) return { total: 0, failed };
   const rows = await db.product.findMany({
     where: { ...only, stock: { gt: 0 }, telegramMessageIds: { isEmpty: false } },
     select: { id: true },
@@ -786,8 +788,9 @@ async function refreshChannelPosts(only: Prisma.ProductWhereInput = {}) {
     if (i) await sleep(CHANNEL_EDIT_GAP_MS);
     // Kutish paytida sotilgan yoki o'zgargan bo'lishi mumkin: har safar yangisini o'qiymiz
     const p = await db.product.findUnique({ where: { id }, include: { seller: true } });
-    if (p) await updateChannelPost(p, p.stock === 0);
+    if (p && (await updateChannelPost(p, p.stock === 0)) === "failed") failed.push(id);
   }
+  return { total: rows.length, failed };
 }
 
 const RATE_IN_CHANNEL_KEY = "usdRateInChannel"; // kanaldagi e'lonlar qaysi kurs bilan yozilgan
@@ -805,8 +808,12 @@ async function syncChannelRate() {
   try {
     if (!(await getChannel(db))) return;
     if ((await db.setting.findUnique({ where: { key: POST_STYLE_KEY } }))?.value !== POST_STYLE) {
-      await refreshChannelPosts();
+      const { total, failed } = await refreshChannelPosts();
+      // Vaqtinchalik xato (internet, Telegram cheklovi) bo'lsa, qolganlari yana bir marta uriniladi
+      if (failed.length) await sleep(CHANNEL_EDIT_GAP_MS);
+      const left = failed.length ? (await refreshChannelPosts({ id: { in: failed } })).failed : [];
       await saveSetting(POST_STYLE_KEY, POST_STYLE);
+      console.log(`Kanal postlari yangi ko'rinishda: ${total - left.length} ta yangilandi, ${left.length} ta yangilanmadi${left.length ? `: ${left.join(", ")}` : ""}`);
     }
     for (;;) {
       const rate = await getUsdRate(db);

@@ -1037,6 +1037,18 @@ test("yangilangandan keyin kanaldagi sotuvdagi e'lonlar bir marta yangi ko'rinis
   assert.equal(tg.calls.slice(at).filter((c) => c.method === "editMessageCaption").length, 0);
 });
 
+test("kanal postlarini yangilashda vaqtinchalik xato bo'lsa, o'sha post yana bir marta uriniladi", async () => {
+  await db.setting.deleteMany({ where: { key: "postStyleInChannel" } });
+  await addPhone("poco");
+  tg.dropMethods.add("editMessageCaption");
+  const at = await startBot();
+  await tg.waitCount("editMessageCaption", 1, at);
+  tg.dropMethods.delete("editMessageCaption");
+  for (let i = 0; i < 300 && !(await db.setting.count({ where: { key: "postStyleInChannel" } })); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(tg.calls.slice(at).filter((c) => c.method === "editMessageCaption").length, 2);
+  assert.match(tg.captions.get(77)!, /^🤖 <b>Poco X6<\/b>/);
+});
+
 test("yetkazib berish: hamma e'londa chiqadi, botda o'zgaradi va o'chadi, telefonning «Yo'q»i ustun", async () => {
   await addPhone("poco");
   await startBot();
