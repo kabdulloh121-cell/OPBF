@@ -119,6 +119,24 @@ body::before {
   }
 }
 
+/* Katalogdagi brendlar qatori (scroll-row.tsx): chiziq hech qayerda ko'rinmaydi, davomi bor cheti xiralashadi */
+.scroll-row {
+  --fade-left: 0px;
+  --fade-right: 0px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
+}
+.scroll-row::-webkit-scrollbar {
+  display: none;
+}
+.scroll-row[data-left] {
+  --fade-left: 3rem;
+}
+.scroll-row[data-right] {
+  --fade-right: 3rem;
+}
+
 /* Sichqoncha bilan ishlaganda bosiladigan joylar bilinib tursin */
 button {
   cursor: pointer;
