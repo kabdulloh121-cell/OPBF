@@ -19,7 +19,7 @@ export function InstallmentCalculator({ price, terms }: { price: number; terms: 
   return (
     <section aria-labelledby="installment-title" className="pop mt-6 rounded-3xl bg-porcelain p-4">
       <h2 id="installment-title" className="font-semibold">
-        Bo&apos;lib to&apos;lash hisobi
+        Taxminiy bo&apos;lib to&apos;lash hisobi
       </h2>
 
       <p id="installment-term" className="mt-3 text-sm text-ink-soft">
