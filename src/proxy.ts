@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { startPath } from "@/lib/start-path";
 import { allow, tooMany, visitorAddress } from "@/lib/rate-limit";
 
 // Bitta manzildan bir daqiqada. Mobil internetda yuzlab odam bitta manzil ostida chiqadi va bitta sahifa o'nlab
@@ -8,11 +9,20 @@ const SEARCH_PER_MINUTE = 600; // har biri bazani ishlatadi
 
 export function proxy(request: NextRequest) {
   const visitor = visitorAddress(request.headers);
-  if (!visitor) return NextResponse.next();
   const { pathname, searchParams } = request.nextUrl;
+  // «Olaman»: Telegram parametrni manzilda ham yuboradi. Ro'yxatni ko'rsatmay, darhol telefon sahifasi ochiladi
+  // (# dan keyingi Telegram ma'lumotini brauzer o'zi olib o'tadi)
+  const target = pathname === "/" ? startPath(searchParams.get("tgWebAppStartParam")) : null;
+  const next = () => {
+    if (!target) return NextResponse.next();
+    const res = NextResponse.redirect(new URL(target, request.url), 307);
+    res.headers.set("Cache-Control", "no-store");
+    return res;
+  };
+  if (!visitor) return next();
   const search = pathname === "/api/products" || searchParams.has("q");
   if (!allow(`all:${visitor}`, ALL_PER_MINUTE) || (search && !allow(`search:${visitor}`, SEARCH_PER_MINUTE))) return tooMany();
-  return NextResponse.next();
+  return next();
 }
 
 export const config = {

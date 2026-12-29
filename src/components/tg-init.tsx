@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { expectEntry, isEntry, markEntry } from "@/lib/back";
+import { startPath } from "@/lib/start-path";
 import { applyTheme, currentTheme, hasSavedTheme } from "@/lib/theme";
 
 type TgWebApp = {
@@ -34,13 +35,6 @@ export function inTelegram() {
 const ALLOW_BROWSER = process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_ALLOW_BROWSER === "true";
 const BOT = process.env.NEXT_PUBLIC_BOT_USERNAME;
 
-// Kanal tugmasidan kelgan havola: startapp=p_<slug> (telefon)
-function startPath(param?: string) {
-  if (!param) return null;
-  if (/^p_[a-z0-9-]+$/.test(param)) return `/phones/${param.slice(2)}`;
-  return null;
-}
-
 export function TgInit() {
   const router = useRouter();
   const pathname = usePathname();
@@ -61,10 +55,13 @@ export function TgInit() {
     tg.expand();
     // Foydalanuvchi mavzuni qo'lda tanlamagan bo'lsa, Telegram mavzusiga moslanadi
     applyTheme(hasSavedTheme() ? currentTheme() : (tg.colorScheme ?? currentTheme()), false);
-    if (pathname === "/" && !sessionStorage.getItem("tg-start-done")) {
-      sessionStorage.setItem("tg-start-done", "1");
+    // initData har ochilishda yangi: shu oynada boshqa telefonning «Olaman»i bosilsa ham ishlaydi,
+    // «Ortga» bosib ro'yxatga qaytganda esa telefon qayta ochilmaydi
+    if (sessionStorage.getItem("tg-start-done") !== tg.initData) {
+      sessionStorage.setItem("tg-start-done", tg.initData);
       const target = startPath(tg.initDataUnsafe?.start_param);
-      if (target) {
+      // Odatda proxy.ts telefon sahifasini darhol ochgan bo'ladi
+      if (target && pathname === "/") {
         // Kanaldan kelgan havola: "Orqaga" bosh sahifaga olib borishi uchun kirish sahifasini eslab qolamiz
         expectEntry();
         router.replace(target);
