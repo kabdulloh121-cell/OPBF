@@ -12,7 +12,7 @@ import { Prisma, PrismaClient, type Product, type ProductCost, type Member, type
 import { slugify } from "../src/lib/slug";
 import { formatPrice, conditionLabels } from "../src/lib/format";
 import { buildCaption, CAPTION_LIMIT, captionLength, channelPost, escapeHtml, footerGroups, miniAppLink, type AdFields } from "../src/lib/channel-post";
-import { getContactUsername, getFooter, CONTACT_KEY, POST_PHONE_KEY, POST_SHOP_KEY } from "../src/lib/contact";
+import { getContactUsername, getFooter, CONTACT_KEY, DELIVERY_OFF, POST_DELIVERY_KEY, POST_PHONE_KEY, POST_SHOP_KEY } from "../src/lib/contact";
 import { CHANNEL_POSTING_KEY, channelName, connectChannel, getChannel, type Channel } from "../src/lib/channel-config";
 import { getInstallmentTerms } from "../src/lib/installments";
 import { formatMoney, moneyChoices, ownMoney, parseMoney, parseRate, priceText, usdToSom, type Money } from "../src/lib/money";
@@ -23,6 +23,7 @@ import { recordSale } from "../src/lib/sales";
 import type { ListingDetails, Platform } from "../src/lib/listing-details";
 import { DraftStore, type Draft, type Restored } from "./drafts";
 import { fieldsFor, optionsFor, withUnit, type Field } from "./listing-fields";
+import { offerButtons, SELL_BUTTON, SellOffers, sendOffer } from "./sell-offers";
 import { guessBrand, imageIdFromUrl, parseUsername } from "../src/lib/text";
 import { pendingListingText, pendingListingButtons, finalPrice, shopMoney } from "../src/lib/external-listing-view";
 import { lockExternalPhone, onSale, unclearPrice } from "../src/lib/external-listings";
@@ -125,6 +126,7 @@ async function activeChannel() {
 // ---------- Yangi telefon qo'shish suhbati ----------
 
 const drafts = new DraftStore(db);
+const offers = new SellOffers(db, bot.api, SUPERADMIN_IDS);
 
 // Matn kutilayotgan boshqa so'rovlar (aloqa username, joylangan telefon narxi va tavsifi,
 // yoki "telefon savdo botlari" oilasidan kelgan e'lonni qo'lda narx bilan tasdiqlash)
@@ -132,7 +134,7 @@ type PriceTarget =
   | { kind: "draft"; field: "price" | "cost" }
   | { kind: "productPrice"; productId: string }
   | { kind: "externalPrice"; listingId: string; shop: Money }; // shop: admin ko'rgan do'kon narxi
-type PostLine = "shop" | "phone";
+type PostLine = "shop" | "phone" | "delivery";
 type PromptBody =
   | { kind: "contactUsername"; back?: "post" } // back: «Post sozlamalari»dan kelgan
   | { kind: "postLine"; line: PostLine }
@@ -231,10 +233,10 @@ function advance(d: Draft) {
 
 function draftDetails(d: Draft): ListingDetails {
   if (!d.platform) return {};
-  const { battery_condition, condition, repaired, repaired_detail, faceid, truetone, fingerprint, kit, kit_detail, imei_registered, installment, delivery } = d.answers;
+  const { battery_condition, condition, repaired, repaired_detail, faceid, truetone, fingerprint, kit, kit_detail, warranty, imei_registered, installment, delivery } = d.answers;
   return {
     platform: d.platform,
-    battery_condition, condition, repaired, repaired_detail, faceid, truetone, fingerprint, kit, kit_detail, imei_registered, installment, delivery,
+    battery_condition, condition, repaired, repaired_detail, faceid, truetone, fingerprint, kit, kit_detail, warranty, imei_registered, installment, delivery,
   };
 }
 
@@ -367,6 +369,7 @@ async function showPreview(ctx: MyContext, d: Draft) {
 const POST_LINES: Record<PostLine, { key: string; max: number; ask: string }> = {
   shop: { key: POST_SHOP_KEY, max: 100, ask: "📍 Do'kon nomi va shiorini yozing. Masalan: M-BRO MOBILE — FLAGMAN DUNYOSI" },
   phone: { key: POST_PHONE_KEY, max: 40, ask: "☎ Telefon raqamini postda qanday chiqishi kerak bo'lsa shunday yozing. Masalan: 90 841-38-18" },
+  delivery: { key: POST_DELIVERY_KEY, max: 60, ask: "🚚 Yetkazib berish haqida qisqa yozing. Masalan: O'zbekiston bo'ylab\nHamma telefonning kanaldagi postida va saytdagi sahifasida chiqadi." },
 };
 
 async function showPostSettings(ctx: MyContext) {
@@ -376,15 +379,16 @@ async function showPostSettings(ctx: MyContext) {
   const text = [
     "📝 <b>Post sozlamalari</b>",
     "",
-    "Har bir e'lon oxiridagi doimiy qatorlar. Bir marta kiritasiz, keyin har postga o'zi qo'shiladi.",
+    "Har bir e'londagi doimiy qatorlar. Bir marta kiritasiz, keyin har postga o'zi qo'shiladi.",
     "",
     `📍 Do'kon nomi: ${footer.shop ? escapeHtml(footer.shop) : none}`,
     `📲 Username: ${footer.username ? `@${escapeHtml(footer.username)}` : none}`,
     `☎ Telefon: ${footer.phone ? escapeHtml(footer.phone) : none}`,
+    `🚚 Yetkazib berish: ${footer.delivery ? escapeHtml(footer.delivery) : "<i>o'chirilgan</i>"}`,
     "",
     end ? `Post oxiri shunday chiqadi:\n\n${end}` : "Hozircha post oxiriga hech narsa qo'shilmaydi.",
   ].join("\n");
-  const kb = new InlineKeyboard().text("📍 Do'kon nomi", "ps:shop").text("📲 Username", "ps:user").row().text("☎ Telefon", "ps:phone");
+  const kb = new InlineKeyboard().text("📍 Do'kon nomi", "ps:shop").text("📲 Username", "ps:user").row().text("☎ Telefon", "ps:phone").text("🚚 Yetkazib berish", "ps:delivery");
   if (drafts.get(ctx.from!.id)?.step === "confirm") kb.row().text("⬅️ E'longa qaytish", "ps:back");
   await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
 }
@@ -394,8 +398,9 @@ async function savePostLine(ctx: MyContext, line: PostLine, text: string) {
   const value = text.split(/\s*\n\s*/).filter(Boolean).join(" / ");
   if (value.length > max) return ctx.reply(`Qisqaroq yozing: ko'pi bilan ${max} belgi.`);
   prompts.delete(ctx.from!.id);
-  if (value === "-") await db.setting.deleteMany({ where: { key } });
-  else await saveSetting(key, value);
+  if (value === "-" && line !== "delivery") await db.setting.deleteMany({ where: { key } });
+  else await saveSetting(key, value === "-" ? DELIVERY_OFF : value);
+  if (line === "delivery") await refreshApp();
   await ctx.reply(value === "-" ? "🗑 O'chirildi." : "✅ Saqlandi. Kanaldagi e'lonlar ham birin-ketin yangilanadi.");
   refreshChannelPosts().catch((e) => console.error("Kanal e'lonlarini yangilab bo'lmadi:", e));
   return showPostSettings(ctx);
@@ -501,7 +506,9 @@ async function approveListing(ctx: MyContext, listing: ExternalListing, money: M
           storage: listing.storage,
           ram: listing.ram,
           color: listing.color,
-          condition: listing.condition === "USED" ? "USED" : "NEW",
+          // Yangi javobli do'kon boti holatni aytmagan bo'lsa, telefon «Yangi» deb ko'rsatilmaydi
+          condition: listing.condition === "USED" || (listing.details && !listing.condition) ? "USED" : "NEW",
+          details: listing.details ?? undefined,
           description: listing.description,
           screen: listing.screen,
           camera: listing.camera,
@@ -580,8 +587,13 @@ async function finishApproval(ctx: MyContext, listing: ExternalListing, money: M
 }
 
 async function showPendingExternalList(ctx: MyContext) {
-  const items = await db.externalListing.findMany({ where: { status: "pending" }, orderBy: { createdAt: "asc" }, take: 20 });
-  if (!items.length) return ctx.reply("📨 Hozircha kutilayotgan e'lon yo'q.");
+  const [items, sellers] = await Promise.all([
+    db.externalListing.findMany({ where: { status: "pending" }, orderBy: { createdAt: "asc" }, take: 20 }),
+    offers.waiting(),
+  ]);
+  if (sellers.length) await ctx.reply(`💵 Odamlar taklif qilgan telefonlar: ${sellers.length} ta`);
+  for (const o of sellers) await sendOffer(bot.api, ctx.from!.id, o);
+  if (!items.length) return sellers.length ? undefined : ctx.reply("📨 Hozircha kutilayotgan e'lon yo'q.");
   await ctx.reply(`📨 Kutilayotgan e'lonlar: ${items.length} ta`);
   for (const listing of items) {
     const images = await db.image.findMany({ where: { id: { in: listing.imageIds } } });
@@ -708,6 +720,9 @@ async function refreshChannelPosts(only: Prisma.ProductWhereInput = {}) {
 }
 
 const RATE_IN_CHANNEL_KEY = "usdRateInChannel"; // kanaldagi e'lonlar qaysi kurs bilan yozilgan
+// Post ko'rinishi o'zgarganda shu raqam oshiriladi: kanaldagi sotuvdagi e'lonlar bir marta yangi ko'rinishga o'tadi
+const POST_STYLE = "2";
+const POST_STYLE_KEY = "postStyleInChannel";
 const RATE_CHECK_MS = 60_000;
 let syncingRate = false;
 
@@ -718,6 +733,10 @@ async function syncChannelRate() {
   syncingRate = true;
   try {
     if (!(await getChannel(db))) return;
+    if ((await db.setting.findUnique({ where: { key: POST_STYLE_KEY } }))?.value !== POST_STYLE) {
+      await refreshChannelPosts();
+      await saveSetting(POST_STYLE_KEY, POST_STYLE);
+    }
     for (;;) {
       const rate = await getUsdRate(db);
       const done = await db.setting.findUnique({ where: { key: RATE_IN_CHANNEL_KEY } });
@@ -1164,7 +1183,7 @@ bot.use(async (ctx, next) => {
 
 function helpFor(a: Actor) {
   if (a.kind === "buyer") {
-    return "Salom! Bu telefonlar bozori. Telefonlarni ko'rish va sotuvchiga yozish uchun pastdagi tugmani bosing.";
+    return "Salom! Bu telefonlar bozori. Telefonlarni ko'rish va sotuvchiga yozish uchun pastdagi tugmani bosing.\n\nTelefoningizni sotmoqchi bo'lsangiz, «Telefonimni sotaman»ni bosing.";
   }
   return [
     "Salom! Telefonlarni shu yerdan boshqarasiz.",
@@ -1187,7 +1206,10 @@ async function sendStart(ctx: MyContext) {
   const a = ctx.actor;
   if (a.kind === "buyer") {
     // Pastki panelda emas, xabar matni ostida (inline) tugma: Mini App shu yerdan ham to'g'ridan-to'g'ri ochiladi
-    const kb = miniAppHttps ? new InlineKeyboard().webApp("🛍 Telefonlarni ko'rish", miniAppHttps) : undefined;
+    await offers.drop(a.id);
+    const kb = new InlineKeyboard();
+    if (miniAppHttps) kb.webApp("🛍 Telefonlarni ko'rish", miniAppHttps).row();
+    kb.add(SELL_BUTTON);
     return ctx.reply(helpFor(a), { reply_markup: kb });
   }
   return ctx.reply(helpFor(a), { parse_mode: "HTML", reply_markup: menuFor(a) });
@@ -1207,9 +1229,10 @@ bot.use(async (ctx, next) => {
   await next();
 });
 
-// Xaridor uchun boshqa hech narsa yo'q: Mini App tugmasini ko'rsatamiz
+// Xaridor uchun faqat ikki ish bor: telefonini taklif qilish va Mini App tugmasi
 bot.use(async (ctx, next) => {
   if (isStaff(ctx.actor)) return next();
+  if (await offers.handle(ctx)) return;
   if (ctx.callbackQuery) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
   return sendStart(ctx);
 });
@@ -1468,7 +1491,7 @@ bot.callbackQuery(/^w:f:(\w+)$/, async (ctx) => {
   await ask(ctx, d);
 });
 
-bot.callbackQuery(/^ps:(menu|shop|user|phone|back)$/, async (ctx) => {
+bot.callbackQuery(/^ps:(menu|shop|user|phone|delivery|back)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const what = ctx.match[1];
   if (what === "menu") return showPostSettings(ctx);
@@ -1714,6 +1737,41 @@ bot.callbackQuery(/^ext:(approve|reject):(.+)$/, async (ctx) => {
   await finishApproval(ctx, listing, money);
 });
 
+// Odamlar taklif qilgan telefon («Telefonimni sotaman»)
+bot.callbackQuery(/^offer:(no|buy):(.+)$/, async (ctx) => {
+  const id = ctx.match[2];
+  if (ctx.match[1] === "no") {
+    const o = await offers.review(id, "rejected", ctx.from);
+    if (!o) return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
+    await ctx.answerCallbackQuery({ text: "Egasiga javob yuborilyapti" });
+    await ctx.editMessageReplyMarkup().catch(() => {}); // ro'yxatdan ochilgan nusxa
+    if (!(await offers.tellRejected(o))) await ctx.reply("⚠️ Egasiga javob yetib bormadi: u botni to'xtatgan.");
+    return;
+  }
+  const uid = ctx.from.id;
+  if (drafts.get(uid)) return ctx.answerCallbackQuery({ text: "Avval boshlangan e'lonni tugating yoki bekor qiling.", show_alert: true });
+  if (await db.product.findUnique({ where: { id }, select: { id: true } })) return ctx.answerCallbackQuery({ text: "Bu telefon allaqachon e'longa qo'yilgan", show_alert: true });
+  const o = (await offers.review(id, "bought", ctx.from)) ?? (await db.sellOffer.findUnique({ where: { id } }));
+  if (o?.status !== "bought") return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
+  await ctx.answerCallbackQuery();
+  await ctx.editMessageReplyMarkup({ reply_markup: offerButtons(o) }).catch(() => {}); // ro'yxatdan ochilgan nusxa
+
+  // Rasm, model va xotira taklifdan olinadi, qolganini admin to'ldiradi. Telefon id'si taklifniki: ikki marta joylanmaydi
+  const d = newDraft(/iphone|айфон/i.test(o.model!) ? "ios" : "android");
+  d.productId = o.id;
+  d.photos = [...o.photos];
+  d.answers = { model: o.model, storage: o.storage };
+  d.step = o.storage ? "storage" : "model";
+  advance(d);
+  drafts.set(uid, d);
+  prompts.delete(uid);
+  await ctx.reply(`➕ <b>${escapeHtml(o.model!)}</b> e'loni boshlandi. Rasm${o.storage ? ", model va xotira" : " va model"} taklifdan olindi, qolganini to'ldiring.`, {
+    parse_mode: "HTML",
+    reply_markup: cancelPanel(),
+  });
+  await ask(ctx, d);
+});
+
 bot.callbackQuery(/^inst:(on|off):(.+)$/, async (ctx) => {
   const on = ctx.match[1] === "on";
   const existing = await loadProduct(ctx, ctx.match[2]);
@@ -1831,6 +1889,7 @@ async function main() {
   if (!(await getChannel(db))) console.warn(`Ogohlantirish: kanal ulanmagan, kanalga e'lon qilinmaydi. Botda «${MENU.channel}» tugmasidan ulang.`);
   if (!REVALIDATE_SECRET) console.warn("Ogohlantirish: REVALIDATE_SECRET yo'q, yangi telefon Mini App'da 1 soatgacha kechikishi mumkin.");
 
+  await offers.cleanup();
   // Xabarlarni qabul qilishdan oldin tiklaymiz: aks holda birinchi javob e'lonsiz qabul qilinadi
   const restored = await drafts.load(SUPERADMIN_IDS);
   for (const r of restored) {

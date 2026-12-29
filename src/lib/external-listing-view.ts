@@ -5,6 +5,7 @@
 import { formatPrice } from "./format";
 import { formatMoney, priceText, type Currency, type Money, type Priced } from "./money";
 import { escapeHtml } from "./channel-post";
+import { imeiText, kitText, repairedText, warrantyText, type ListingDetails } from "./listing-details";
 import { unclearPrice } from "./external-listings";
 import { shopName } from "./external-shops";
 
@@ -16,6 +17,7 @@ export type ExternalListingLike = {
   storage: string | null;
   color: string | null;
   condition: string | null;
+  details?: unknown; // ListingDetails
   price: number;
   currency: string;
   markupMode: string;
@@ -35,8 +37,11 @@ export function finalPrice(l: ListingPrice): Money | null {
 export function pendingListingText(l: ExternalListingLike, status?: "approved" | "rejected" | "cancelled" | "removed" | "replaced" | "duplicate", by?: string) {
   const lines = [`📨 <b>Yangi e'lon</b> — <b>${escapeHtml(l.shopName || shopName(l.shopId))}</b> dan (🏪 #${l.shopId})`, ""];
   lines.push(`📱 ${escapeHtml(l.name)}`);
-  const specs = [l.storage, l.color, l.condition].filter(Boolean).map((s) => escapeHtml(String(s)));
+  const d = (l.details ?? {}) as ListingDetails;
+  const specs = [l.storage, l.color, l.details ? d.condition : l.condition].filter(Boolean).map((s) => escapeHtml(String(s)));
   if (specs.length) lines.push(specs.join("  ·  "));
+  const extra = [["🛠 Ta'mirlangan", repairedText(d)], ["📦 Komplekt", kitText(d)], ["🛡 Kafolat", warrantyText(d)], ["📄 IMEI", imeiText(d)]];
+  for (const [label, value] of extra) if (value) lines.push(`${label}: ${escapeHtml(value)}`);
   const markup = formatMoney({ currency: l.currency as Currency, value: l.markupAmount });
   const fp = finalPrice(l);
   if (unclearPrice(l)) {

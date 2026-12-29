@@ -2,6 +2,7 @@
 // bir vaqtda ko'pi bilan bitta joyda turadi: yo navbatda (pending), yo sotuvda (Product).
 //
 // Diqqat: bu faylni ham Next.js, ham bot (tsx) import qiladi, shuning uchun "server-only" yo'q.
+import { isDeepStrictEqual } from "node:util";
 import type { ExternalListing, Prisma, PrismaClient, Product } from "../generated/prisma/client";
 import { SMALL_PRICE, validMoney, type Currency, type Money } from "./money";
 import { changePrice } from "./pricing";
@@ -37,7 +38,7 @@ async function cancelPending(tx: Tx, { shopId, externalPhoneId }: ExternalKey) {
 
 async function sameListing(tx: Tx, old: ExternalListing, data: NewListing, images: NewImage[]) {
   const fields = Object.keys(data) as (keyof NewListing)[];
-  if (old.imageIds.length !== images.length || fields.some((k) => old[k] !== data[k])) return false;
+  if (old.imageIds.length !== images.length || fields.some((k) => !isDeepStrictEqual(old[k] ?? null, data[k] ?? null))) return false;
   const rows = await tx.image.findMany({ where: { id: { in: old.imageIds } } });
   return old.imageIds.every((id, i) => {
     const row = rows.find((r) => r.id === id);

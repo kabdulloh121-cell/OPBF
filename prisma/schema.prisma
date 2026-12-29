@@ -146,6 +146,7 @@ model ExternalListing {
   battery         String?
   processor       String?
   installment     Boolean  @default(false)
+  details         Json? // ListingDetails; null: do'kon boti hali eski, javoblar description ichida
   imageIds        String[] @default([])
   status          String   @default("pending") // pending | approved | rejected | cancelled
   productId       String?
@@ -175,4 +176,30 @@ model Image {
   mimeType  String
   data      Bytes
   createdAt DateTime @default(now())
+}
+
+// Xaridor botda «Telefonimni sotaman» orqali taklif qilgan telefon (bot/sell-offers.ts).
+// status: draft (hali to'ldirilyapti, bir odamda bittadan) | new (admin javobini kutyapti) | rejected | bought
+model SellOffer {
+  id               String    @id @default(cuid())
+  telegramId       BigInt
+  firstName        String    @default("")
+  username         String?
+  phone            String? // username bo'lmasa, odam o'zi yuborgan raqam
+  step             String    @default("photos") // to'ldirilayotgan savol
+  photos           String[]  @default([]) // Telegram file_id
+  model            String?
+  storage          String?
+  condition        String?
+  price            Int? // null: narxni bizdan so'ragan
+  currency         String? // "UZS" | "USD"
+  status           String    @default("draft")
+  sentAt           DateTime?
+  reviewedBy       BigInt?
+  reviewedAt       DateTime?
+  notifiedMessages Json      @default("[]")
+  createdAt        DateTime  @default(now())
+
+  @@index([telegramId, status])
+  @@index([status, sentAt])
 }

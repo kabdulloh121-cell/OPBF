@@ -16,7 +16,11 @@ export type Field = {
   condition?: (a: Answers) => boolean; // bajarilmasa, savol berilmaydi
 };
 
-const STORAGE = ["16 GB", "32 GB", "64 GB", "128 GB", "256 GB", "512 GB", "1 TB", "2 TB"];
+export const STORAGE = ["16 GB", "32 GB", "64 GB", "128 GB", "256 GB", "512 GB", "1 TB", "2 TB"];
+// Tugmada yo'q rangni admin o'zi yozadi
+const IOS_COLORS = ["Black", "White", "Silver", "Gold", "Graphite", "Blue", "Green", "Red", "Pink", "Purple", "Natural Titanium", "Desert Titanium"];
+const ANDROID_COLORS = ["Qora", "Oq", "Kulrang", "Kumush", "Ko'k", "Yashil", "Binafsha", "Oltin"];
+const WARRANTY = ["Yo'q", "7 kun", "14 kun", "30 kun"];
 const RAM_ANDROID = ["1 GB", "2 GB", "3 GB", "4 GB", "6 GB", "8 GB", "12 GB", "16 GB", "24 GB"];
 const WORKS = ["✅ Ishlaydi", "❌ Ishlamaydi"];
 const YES_NO = ["Bor", "Yo'q"];
@@ -74,7 +78,7 @@ const COST: Field = {
   ask: "🔒 Tannarx — o'zingiz necha pulga olgansiz?\nBu faqat foydani hisoblash uchun, kanalga va Mini App'ga chiqmaydi.",
 };
 const STORAGE_FIELD: Field = { key: "storage", label: "Xotira", options: STORAGE, max: 20, ask: "💾 Xotira?" };
-const COLOR: Field = { key: "color", label: "Rangi", max: 40, ask: "🎨 Rangi?" };
+const color = (options: string[]): Field => ({ key: "color", label: "Rangi", options, max: 40, ask: "🎨 Rangi? Tanlang yoki o'zingiz yozing." });
 
 // Ikkala turda bir xil keladigan savollar
 const CONDITION: Field[] = [
@@ -95,14 +99,16 @@ const CONDITION: Field[] = [
   },
 ];
 const KIT_TO_DELIVERY: Field[] = [
-  { key: "kit", label: "Komplekt", options: ["Full komplekt", KIT_PARTIAL], max: 20, ask: "📦 Karobka va komplekti to'liqmi?" },
+  { key: "kit", label: "Komplekt", options: ["Full komplekt", "Faqat telefon", KIT_PARTIAL], max: 20, ask: "📦 Komplekti? (kafolatni keyin alohida so'rayman)" },
   {
     key: "kit_detail",
     label: "Nimasi yo'q",
-    max: 100,
+    options: ["quti", "zaryadlovchi", "quti va zaryadlovchi"],
+    max: 40,
     condition: (a) => a.kit === KIT_PARTIAL,
-    ask: "Nimasi yo'q? (masalan: quti, zaryadlovchi)",
+    ask: "Nimasi yo'q? Tanlang yoki faqat yo'q narsaning nomini yozing.",
   },
+  { key: "warranty", label: "Kafolat", options: WARRANTY, max: 40, ask: "🛡 Do'kon kafolat beradimi? Tanlang yoki yozing (masalan: 3 oy)." },
   {
     key: "imei_registered",
     label: "IMEI",
@@ -118,7 +124,7 @@ const KIT_TO_DELIVERY: Field[] = [
 const IOS_FIELDS: Field[] = [
   { key: "model", label: "Modeli", required: true, max: 40, options: IOS_MODELS, ask: "Modeli? (masalan: iPhone 13 Pro)" },
   STORAGE_FIELD,
-  COLOR,
+  color(IOS_COLORS),
   { key: "battery", label: "Batareya", max: 10, unit: "%", ask: "🔋 Batareya sig'imi (Battery Health)? % da, masalan: 89" },
   ...CONDITION,
   { key: "faceid", label: "Face ID", options: WORKS, max: 20, ask: "🔐 Face ID ishlaydimi?" },
@@ -146,7 +152,7 @@ const ANDROID_FIELDS: Field[] = [
   { key: "model", label: "Modeli", required: true, max: 60, options: ANDROID_BRANDS, ask: "Brendi va modeli? (masalan: Samsung Galaxy S23)" },
   STORAGE_FIELD,
   { key: "ram", label: "RAM", options: RAM_ANDROID, max: 20, ask: "⚡️ RAM?" },
-  COLOR,
+  color(ANDROID_COLORS),
   { key: "battery", label: "Batareya", max: 20, unit: "mAh", ask: "🔋 Batareya sig'imi? mAh da, masalan: 5000" },
   { key: "battery_condition", label: "Batareya holati", options: ["Zo'r", "Yaxshi", "O'rtacha", "Almashgan"], max: 40, ask: "🔋 Batareya holati?" },
   ...CONDITION,

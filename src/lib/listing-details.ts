@@ -13,6 +13,7 @@ export type ListingDetails = {
   fingerprint?: string | null;
   kit?: string | null;
   kit_detail?: string | null;
+  warranty?: string | null; // "30 kun", "Yo'q" yoki admin yozgani
   imei_registered?: string | null;
   installment?: string | null; // savolga javob berilganmi; hozirgi holat Product.installment'da
   delivery?: string | null;
@@ -26,8 +27,14 @@ export const KIT_PARTIAL = "To'liq emas";
 export function kitText(d: ListingDetails) {
   const detail = d.kit === KIT_PARTIAL && d.kit_detail?.trim();
   if (!detail) return d.kit ?? null;
-  return withDetail(KIT_PARTIAL, /yo.?q|bor$|emas$|siz$/i.test(detail) ? detail : `${detail} yo'q`);
+  // Uzun yoki kafolat haqidagi yozuv yo'q narsaning nomi emas: unga «yo'q» qo'shilmaydi
+  const asIs = detail.length > 40 || /yo.?q|bor$|emas$|siz$|garan?t|kafolat/i.test(detail);
+  return withDetail(KIT_PARTIAL, asIs ? detail : `${detail} yo'q`);
 }
+// «30 kun» -> «do'kondan 30 kun»
+export const warrantyText = (d: ListingDetails) => (d.warranty && /^\d+\s*(kun|oy|yil)$/i.test(d.warranty) ? `do'kondan ${d.warranty}` : (d.warranty ?? null));
+// Shu telefon uchun «Yo'q» deyilgan bo'lsa, umumiy yozuv («O'zbekiston bo'ylab») chiqmaydi
+export const deliveryText = (d: ListingDetails, everywhere?: string | null) => (d.delivery === "Yo'q" ? d.delivery : everywhere || d.delivery || null);
 export const imeiText = (d: ListingDetails) =>
   d.imei_registered ? (d.imei_registered === "Ha" ? "✅ Ro'yxatdan o'tgan" : "❌ Ro'yxatdan o'tmagan") : null;
 export const batteryText = (battery: string | null | undefined, d: ListingDetails) => [battery, d.battery_condition].filter(Boolean).join(", ") || null;

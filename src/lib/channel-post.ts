@@ -1,8 +1,8 @@
-// Kanal e'lonining matni va tugmalari: do'kon botlaridagi bilan bir xil ko'rinish.
+// Kanal e'lonining matni va tugmalari.
 // Bot ham, admin panel ham shu fayldan foydalanadi: e'lon ikkalasida bir xil chiqadi.
 import { conditionLabels, formatPrice } from "./format";
 import type { Footer } from "./contact";
-import { batteryText, imeiText, kitText, repairedText, type ListingDetails } from "./listing-details";
+import { batteryText, deliveryText, imeiText, kitText, repairedText, warrantyText, type ListingDetails } from "./listing-details";
 
 export type AdFields = {
   name: string;
@@ -53,6 +53,7 @@ function specLines(p: AdFields, d: ListingDetails) {
     ...line("👆 Barmoq izi: ", d.fingerprint),
     ...(d.faceid || d.truetone ? line("🔐 Face ID: ", `${d.faceid || "—"} | True Tone: ${d.truetone || "—"}`) : []),
     ...line("📦 Komplekt: ", kitText(d)),
+    ...line("🛡 Kafolat: ", warrantyText(d)),
     ...line("📄 IMEI: ", imeiText(d)),
   ];
 }
@@ -63,10 +64,19 @@ const hashtag = (s: string) =>
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, "");
 
-function hashtags(name: string, platform: ListingDetails["platform"]) {
-  if (platform !== "android") return `#iPhone #${hashtag(name)} #sotiladi`;
-  const [brand, ...model] = name.trim().split(/\s+/);
-  return ["Android", hashtag(brand), hashtag(model.join("")), "sotiladi"].filter(Boolean).map((t) => `#${t}`).join(" ");
+// Eski do'kon e'lonlarida komplekt, IMEI va ta'mir tavsif oxirida matn bo'lib turadi: xususiyatlar qatoriga ko'chiriladi
+const OLD_LINES = { Komplekt: "📦", Kafolat: "🛡", IMEI: "📄", "Ta'mirlangan": "🛠" } as const;
+function splitOldDescription(description: string) {
+  const lines = description.split("\n");
+  const specs: string[] = [];
+  for (;;) {
+    const m = /^(Komplekt|Kafolat|IMEI|Ta'mirlangan): (.+)$/.exec(lines.at(-1)?.trim() ?? "");
+    if (!m) break;
+    const value = m[1] === "IMEI" ? m[2].replace(/^ro'yxatdan (o'tgan|o'tmagan)$/, (_, v) => `${v === "o'tgan" ? "✅" : "❌"} Ro'yxatdan ${v}`) : m[2];
+    specs.unshift(...line(`${OLD_LINES[m[1] as keyof typeof OLD_LINES]} ${m[1]}: `, value));
+    lines.pop();
+  }
+  return { specs, text: lines.join("\n").trim() };
 }
 
 export function footerGroups({ shop, username, phone }: Footer) {
@@ -94,29 +104,30 @@ export function buildCaption(p: AdFields, { footer, appUrl, sold, full }: Captio
     ]);
   }
 
-  const emoji = d.platform === "android" ? "🤖" : "🍏";
+  const emoji = (d.platform ? d.platform === "ios" : /iphone/i.test(p.name)) ? "🍏" : "🤖";
   const price = p.priceUsd ? `<b>${formatPrice(p.priceUsd)}$</b> ≈ ${formatPrice(p.price)} so'm` : `<b>${formatPrice(p.price)} so'm</b>`;
   const money = [
     `💰 Narxi: ${price}`,
     ...line("💳 Bo'lib to'lash: ", p.installment ? "Bor" : d.installment ? "Yo'q" : null),
-    ...line("🚚 Yetkazib berish: ", d.delivery),
+    ...line("🚚 Yetkazib berish: ", deliveryText(d, footer.delivery)),
   ];
   // Matnni admin o'zi yozgan bo'lsa, u narxdan oldin turadi (do'kon botlaridagi kabi)
   const written = !!p.details && !d.platform;
+  const old = p.details ? { specs: [], text: (p.description ?? "").trim() } : splitOldDescription(p.description ?? "");
   const build = (description: string) => {
     const text = description ? [escapeHtml(description)] : [];
     return joinGroups([
-      [d.platform ? `${emoji} <b>${escapeHtml(p.name)}</b>` : `🔥 <b>${title}</b> 🔥`],
-      written ? text : specLines(p, d),
+      [written ? `🔥 <b>${title}</b> 🔥` : `${emoji} <b>${escapeHtml(p.name)}</b>`],
+      written ? text : [...specLines(p, d), ...old.specs],
       money,
       written ? [] : text,
-      d.platform ? [hashtags(p.name, d.platform)] : [],
       link,
       ...footerGroups(footer),
+      written || !hashtag(p.name) ? [] : [`#${hashtag(p.name)}`],
     ]);
   };
 
-  const description = (p.description ?? "").trim();
+  const description = old.text;
   const caption = build(description);
   const extra = captionLength(caption) - CAPTION_LIMIT;
   if (full || extra <= 0) return caption;

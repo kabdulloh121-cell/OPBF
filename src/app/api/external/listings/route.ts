@@ -24,6 +24,25 @@ const imageSchema = z.object({
   dataBase64: z.string().min(1),
 });
 
+// Uzun javob e'lonni qaytarib yubormasin: qisqartiriladi
+const answer = z.string().transform((s) => s.slice(0, 120)).nullish();
+const detailsSchema = z.object({
+  platform: z.enum(["ios", "android"]).optional(), // yo'q bo'lsa, post matnini do'kon admini o'zi yozgan
+  battery_condition: answer,
+  condition: answer,
+  repaired: answer,
+  repaired_detail: answer,
+  faceid: answer,
+  truetone: answer,
+  fingerprint: answer,
+  kit: answer,
+  kit_detail: answer,
+  warranty: answer,
+  imei_registered: answer,
+  installment: answer,
+  delivery: answer,
+});
+
 const listingSchema = z.object({
   shopId: z.number().int().min(1).max(999),
   shopName: z.string().min(1).max(60).optional(),
@@ -45,6 +64,7 @@ const listingSchema = z.object({
   battery: z.string().max(60).nullish(),
   processor: z.string().max(60).nullish(),
   installment: z.boolean().optional(),
+  details: detailsSchema.optional(),
   images: z.array(imageSchema).min(1).max(10),
 });
 
@@ -103,6 +123,7 @@ export async function POST(req: Request) {
         battery: body.battery ?? null,
         processor: body.processor ?? null,
         installment: body.installment ?? false,
+        details: body.details,
       },
       images,
     );
