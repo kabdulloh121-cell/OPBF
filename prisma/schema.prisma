@@ -198,6 +198,14 @@ model Sale {
   name      String
   brand     String
   soldAt    DateTime @default(now())
+  // Sotilgan paytdagi narx va tannarx (so'mda) — Hisobot shundan Tushum/Foyda hisoblaydi.
+  // Eski yozuvlarda (migratsiyadan oldingi) price = 0, cost = null bo'lib qoladi.
+  price     Int      @default(0)
+  cost      Int?
+  // true = "telefon savdo botlari" oilasidagi 13 ta mustaqil do'kon-botdan sinxronlangan
+  // (externalShopId bor edi) — asosiy botning o'z Hisobotiga kirmaydi, chunki o'sha do'konning
+  // o'z hisobotida allaqachon bor.
+  external  Boolean  @default(false)
 
   @@index([soldAt])
 }

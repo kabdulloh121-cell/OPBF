@@ -19,7 +19,7 @@ import { formatMoney, moneyChoices, ownMoney, parseMoney, parseRate, priceText, 
 import { changePrice, NO_DISCOUNT } from "../src/lib/pricing";
 import { getUsdRate, priceColumns, setUsdRate } from "../src/lib/usd";
 import { searchProductIds } from "../src/lib/search";
-import { recordSale } from "../src/lib/sales";
+import { recordSale, getSaleReport, type ReportKind, type SaleReport } from "../src/lib/sales";
 import type { ListingDetails, Platform } from "../src/lib/listing-details";
 import { DraftStore, type Draft, type Restored } from "./drafts";
 import { fieldsFor, optionsFor, withUnit, type Field } from "./listing-fields";
@@ -185,6 +185,9 @@ const MENU = {
   admin: "⚙️ Boshqaruv",
   channel: "📣 Kanalga e'lon",
   contact: "✉️ Aloqa",
+  // Faqat asosiy botning o'z e'lonlari (externalShopId yo'q) bo'yicha: 13 ta do'kon-botning
+  // o'z hisobotiga kirgan sotuvlar bu yerga kirmaydi.
+  report: "📊 Hisobot",
   app: "🛍 Mini App",
   help: "ℹ️ Yordam",
   // "Telefon savdo botlari" oilasidagi mustaqil do'kon-botlardan API orqali kelgan,
@@ -203,6 +206,7 @@ function menuFor(a: Actor) {
   if (!isStaff(a)) return undefined;
   const kb = new Keyboard();
   kb.text(MENU.add).text(MENU.list).row().text(MENU.admin).text(MENU.help).row().text(MENU.channel).text(MENU.contact);
+  kb.row().text(MENU.report);
   kb.row().text(MENU.pending);
   kb.row().text(MENU.bots);
   // Panel tugmasidan to'g'ridan-to'g'ri ochilsa, Telegram kimligini bermaydi va Admin bo'limi chiqmaydi.
@@ -776,8 +780,10 @@ const CHANNEL_EDIT_GAP_MS = 3000; // Telegram kanalda daqiqasiga taxminan 20 ta 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Aloqa username'i yoki kurs o'zgarganda sotuvdagi telefonlarning kanal e'lonlarini ham yangilaydi (fonda, sekin)
+// Yangilanmay qolgan e'lonlar ID'larini qaytaradi
 async function refreshChannelPosts(only: Prisma.ProductWhereInput = {}) {
-  if (!(await getChannel(db))) return;
+  const failed: string[] = [];
+  if (!(await getChannel(db))) return { total: 0, failed };
   const rows = await db.product.findMany({
     where: { ...only, stock: { gt: 0 }, telegramMessageIds: { isEmpty: false } },
     select: { id: true },
@@ -786,8 +792,9 @@ async function refreshChannelPosts(only: Prisma.ProductWhereInput = {}) {
     if (i) await sleep(CHANNEL_EDIT_GAP_MS);
     // Kutish paytida sotilgan yoki o'zgargan bo'lishi mumkin: har safar yangisini o'qiymiz
     const p = await db.product.findUnique({ where: { id }, include: { seller: true } });
-    if (p) await updateChannelPost(p, p.stock === 0);
+    if (p && (await updateChannelPost(p, p.stock === 0)) === "failed") failed.push(id);
   }
+  return { total: rows.length, failed };
 }
 
 const RATE_IN_CHANNEL_KEY = "usdRateInChannel"; // kanaldagi e'lonlar qaysi kurs bilan yozilgan
@@ -805,8 +812,12 @@ async function syncChannelRate() {
   try {
     if (!(await getChannel(db))) return;
     if ((await db.setting.findUnique({ where: { key: POST_STYLE_KEY } }))?.value !== POST_STYLE) {
-      await refreshChannelPosts();
+      const { total, failed } = await refreshChannelPosts();
+      // Vaqtinchalik xato (internet, Telegram cheklovi) bo'lsa, qolganlari yana bir marta uriniladi
+      if (failed.length) await sleep(CHANNEL_EDIT_GAP_MS);
+      const left = failed.length ? (await refreshChannelPosts({ id: { in: failed } })).failed : [];
       await saveSetting(POST_STYLE_KEY, POST_STYLE);
+      console.log(`Kanal postlari yangi ko'rinishda: ${total - left.length} ta yangilandi, ${left.length} ta yangilanmadi${left.length ? `: ${left.join(", ")}` : ""}`);
     }
     for (;;) {
       const rate = await getUsdRate(db);
@@ -1012,13 +1023,87 @@ async function showAdminPanel(ctx: MyContext) {
   await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
 }
 
-// Boshqaruv ichidagi tugma va pastki panel tugmasi (✉️ Aloqa) ikkalasi ham shuni ishlatadi
+// Pastki panel tugmasi (✉️ Aloqa): avval hozirgi holatni ko'rsatadi, o'zgartirish ixtiyoriy
+async function showContactPanel(ctx: MyContext) {
+  const contact = await getContactUsername(db);
+  const kb = new InlineKeyboard().text(contact ? "✏️ Username'ni o'zgartirish" : "✏️ Username kiritish", "ad:un");
+  const text = contact
+    ? `✉️ <b>Aloqa</b>\n\nXaridorlar @${escapeHtml(contact)} ga yozadi.`
+    : "✉️ <b>Aloqa</b>\n\n⚠️ Username kiritilmagan: «Sotuvchiga yozish» tugmasi chiqmaydi.";
+  await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
+}
+
+// Boshqaruv ichidagi tugma, pastki panel ✉️ Aloqa paneli va u yerdagi "o'zgartirish" tugmasi shuni ishlatadi
 async function promptContactUsername(ctx: MyContext, back?: "post") {
   setPrompt(ctx.from!.id, { kind: "contactUsername", back });
   await ctx.reply("✏️ Xaridorlar yozadigan Telegram username'ni yuboring (masalan <i>@mobil_olam</i>).", {
     parse_mode: "HTML",
     reply_markup: new InlineKeyboard().text(CANCEL, "pr:cancel"),
   });
+}
+
+// ---------- Hisobot (faqat asosiy botning o'z e'lonlari) ----------
+
+const reportKb = () =>
+  new InlineKeyboard()
+    .text("Bugun", "rep:today")
+    .text("Kecha", "rep:yesterday")
+    .row()
+    .text("Shu hafta", "rep:week")
+    .text("Shu oy", "rep:month")
+    .row()
+    .text("O'tgan oy", "rep:lastmonth");
+
+const REPORT_LIMIT = 4000; // Telegram xabari 4096 belgidan oshmaydi
+
+function reportText(r: SaleReport) {
+  const som = (n: number) => escapeHtml(formatMoney({ currency: "UZS", value: n }));
+  const lines = [
+    `📊 <b>Hisobot: ${escapeHtml(r.label)}</b>`,
+    "",
+    `✅ Sotildi: <b>${r.soldCount} ta</b>`,
+    `💰 Tushum: ${som(r.revenue)}`,
+    `📉 Tannarx: ${som(r.cost)}`,
+    `📈 Foyda: <b>${som(r.profit)}</b>`,
+  ];
+  const known = r.soldCount - r.unknownCost;
+  if (known > 0) lines.push(`➗ O'rtacha foyda: ${som(Math.round(r.profit / known))}`);
+  if (r.unknownCost) lines.push(`⚠️ ${r.unknownCost} ta telefonning tannarxi noma'lum: tannarx va foydaga qo'shilmadi`);
+  if (r.topModels.length) lines.push("", `🏆 Ko'p sotilgan: ${r.topModels.map((t) => `${escapeHtml(t.name)} (${t.count})`).join(", ")}`);
+
+  const end = ["", `📦 Hozir sotuvda: ${r.stockCount} ta`];
+  if (r.stockCount > 0) {
+    const unknown = r.stockUnknownCost ? ` (${r.stockUnknownCost} tasiniki noma'lum)` : "";
+    end.push(`   tannarxi: ${som(r.stockCost)}${unknown}, sotuv narxi: ${som(r.stockPrice)}`);
+  }
+  if (r.items.length) {
+    const fmtDate = new Intl.DateTimeFormat("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", year: "numeric" });
+    lines.push("", "🧾 <b>Sotilganlar:</b>");
+    let left = REPORT_LIMIT - [...lines, ...end].join("\n").length - 40; // 40: «… va yana N ta» qatori
+    for (const [i, it] of r.items.entries()) {
+      const profit = it.cost === null ? "" : `, foyda: ${som(it.price - it.cost)}`;
+      const row = `• ${escapeHtml(it.name)} — ${som(it.price)} (${fmtDate.format(it.soldAt)})${profit}`;
+      left -= row.length + 1;
+      if (left < 0) {
+        lines.push(`… va yana ${r.items.length - i} ta`);
+        break;
+      }
+      lines.push(row);
+    }
+  }
+  return [...lines, ...end].join("\n");
+}
+
+async function showReport(ctx: MyContext, kind: ReportKind, edit = false) {
+  const text = reportText(await getSaleReport(db, kind));
+  const extra = { parse_mode: "HTML", reply_markup: reportKb() } as const;
+  if (!edit) return ctx.reply(text, extra);
+  try {
+    await ctx.editMessageText(text, extra);
+  } catch (e) {
+    if (e instanceof GrammyError && /not modified/i.test(e.description)) return;
+    await ctx.reply(text, extra); // eski xabarni tahrirlab bo'lmasa, yangisi chiqadi
+  }
 }
 
 // ---------- Kanal: ulash, yoqish va o'chirish ----------
@@ -1150,6 +1235,13 @@ async function tryConnectChannel(ctx: MyContext, ref: number | string) {
 const PRICE_HINT = "Narxni tushunmadim. Masalan: 12 500 000, 12,5 mln yoki 350$";
 const cancelPrompt = () => new InlineKeyboard().text(CANCEL, "pr:cancel");
 
+// Do'kon narxiga standart ustama qo'shib, markazda chiqadigan taklif narxini hisoblaydi
+// (dollarda +10$, so'mda +30 000 so'm) — "Narx kiritib tasdiqlash" bosilganda tezkor tugma uchun.
+function suggestedMarkupPrice(shop: Money): Money {
+  const markup = shop.currency === "USD" ? 10 : 30_000;
+  return { ...shop, value: shop.value + markup };
+}
+
 // Yozilgan narxni tushunadi. Valyutasi noaniq bo'lsa (350, 1200), avval so'raydi
 async function takePrice(ctx: MyContext, target: PriceTarget, text: string) {
   const isCost = target.kind === "draft" && target.field === "cost";
@@ -1266,6 +1358,7 @@ function helpFor(a: Actor) {
     "📣 <b>Kanalga e'lon</b>: kanal ulash, e'lonni yoqish/o'chirish, post oxiridagi qatorlar",
     "💵 /kurs: dollar kursini o'zgartirish",
     "✉️ <b>Aloqa</b>: xaridorlar yozadigan username'ni o'zgartirish",
+    "📊 <b>Hisobot</b>: sotuvlar, tushum va foyda (faqat shu botning o'z e'lonlari)",
     "🔎 Telefon nomini yozsangiz, qidirib beraman",
     "🛍 <b>Mini App</b>: xaridorlar ko'radigan ro'yxat va Admin bo'limi",
     "❌ <b>Bekor qilish</b> yoki /bekor: joriy ishni bekor qilish",
@@ -1333,6 +1426,7 @@ bot.hears([MENU.add, OLD_ADD], startDraft);
 bot.command("royxat", (ctx) => showList(ctx, ctx.match.trim() || undefined));
 bot.hears(MENU.list, (ctx) => showList(ctx));
 bot.command("kurs", (ctx) => (ctx.match.trim() ? takeRate(ctx, ctx.match) : promptRate(ctx)));
+bot.command("hisobot", (ctx) => (ctx.actor.kind === "super" ? showReport(ctx, "today") : undefined));
 bot.hears(MENU.help, sendStart);
 bot.hears(MENU.app, async (ctx) => {
   if (!miniAppHttps) return;
@@ -1361,7 +1455,8 @@ bot.hears(MENU.admin, (ctx) => (ctx.actor.kind === "super" ? showAdminPanel(ctx)
 
 bot.hears(MENU.channel, (ctx) => (ctx.actor.kind === "super" ? showChannelPanel(ctx) : undefined));
 bot.on("message:chat_shared", (ctx) => (ctx.actor.kind === "super" ? tryConnectChannel(ctx, ctx.message.chat_shared.chat_id) : undefined));
-bot.hears(MENU.contact, (ctx) => (ctx.actor.kind === "super" ? promptContactUsername(ctx) : undefined));
+bot.hears(MENU.contact, (ctx) => (ctx.actor.kind === "super" ? showContactPanel(ctx) : undefined));
+bot.hears(MENU.report, (ctx) => (ctx.actor.kind === "super" ? showReport(ctx, "today") : undefined));
 bot.hears(MENU.pending, (ctx) => (ctx.actor.kind === "super" ? showPendingExternalList(ctx) : undefined));
 bot.hears(MENU.bots, (ctx) => (ctx.actor.kind === "super" ? showBotsMenu(ctx) : undefined));
 
@@ -1426,6 +1521,12 @@ bot.callbackQuery("ad:un", async (ctx) => {
   if (ctx.actor.kind !== "super") return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
   await ctx.answerCallbackQuery();
   await promptContactUsername(ctx);
+});
+
+bot.callbackQuery(/^rep:(today|yesterday|week|month|lastmonth)$/, async (ctx) => {
+  if (ctx.actor.kind !== "super") return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
+  await ctx.answerCallbackQuery();
+  await showReport(ctx, ctx.match[1] as ReportKind, true);
 });
 
 bot.callbackQuery("ad:rate", async (ctx) => {
@@ -1797,13 +1898,15 @@ bot.callbackQuery(/^ext:(approve|reject):(.+)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
     setPrompt(ctx.from.id, { kind: "externalPrice", listingId: id, shop });
     const lines = ["💰 Yakuniy narxni (markazda chiqadigan) kiriting."];
+    let kb: InlineKeyboard | undefined;
     if (unclearPrice(listing)) {
       lines.push(`Do'kon narxni «${formatPrice(listing.price)}» deb yuborgan, valyutasi noaniq.`, "Valyutasi bilan yozing, masalan: 350$ yoki 4,5 mln");
     } else {
-      const example = shop.currency === "USD" ? shop.value + 10 : shop.value + 30_000;
-      lines.push(`Do'kondagi narxi: ${formatMoney(shop)}.`, `Masalan: ${formatMoney({ ...shop, value: example })}`);
+      const suggested = suggestedMarkupPrice(shop);
+      lines.push(`Do'kondagi narxi: ${formatMoney(shop)}.`, `Masalan: ${formatMoney(suggested)} — yoki pastdagi tugmani bosing.`);
+      kb = new InlineKeyboard().text(`✅ ${formatMoney(suggested)}`, `ext:price:${id}:${suggested.value}`);
     }
-    return ctx.reply(lines.join("\n"));
+    return ctx.reply(lines.join("\n"), kb ? { reply_markup: kb } : undefined);
   }
   if (money.currency === "USD" && !(await getUsdRate(db))) {
     await ctx.answerCallbackQuery();
@@ -1875,6 +1978,28 @@ bot.callbackQuery(/^offer:(no|buy):(.+)$/, async (ctx) => {
     reply_markup: cancelPanel(),
   });
   await ask(ctx, d);
+});
+
+// "✏️ Narx kiritib tasdiqlash" dagi tezkor taklif tugmasi: qo'lda yozmasdan, standart ustama bilan darhol tasdiqlaydi.
+bot.callbackQuery(/^ext:price:([^:]+)(?::(\d+))?$/, async (ctx) => {
+  if (!isStaff(ctx.actor)) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
+  const id = ctx.match[1];
+  const listing = await db.externalListing.findUnique({ where: { id } });
+  if (!listing) return ctx.answerCallbackQuery({ text: "Topilmadi" });
+  if (listing.status !== "pending") return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
+
+  const shop = shopMoney(listing);
+  if (unclearPrice(listing)) return ctx.answerCallbackQuery({ text: "Avval valyutani aniqlashtiring" });
+  const money = suggestedMarkupPrice(shop);
+  // Tugma chiqqandan keyin do'kon narxni o'zgartirgan bo'lsa, admin ko'rmagan narx joylanmaydi
+  if (ctx.match[2] && ctx.match[2] !== String(money.value)) return ctx.answerCallbackQuery({ text: PRICE_CHANGED, show_alert: true });
+  if (money.currency === "USD" && !(await getUsdRate(db))) {
+    await ctx.answerCallbackQuery();
+    return promptRate(ctx, { target: { kind: "externalPrice", listingId: id, shop }, money });
+  }
+  prompts.delete(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: "Joylanmoqda…" });
+  await finishApproval(ctx, listing, money);
 });
 
 bot.callbackQuery(/^inst:(on|off):(.+)$/, async (ctx) => {
