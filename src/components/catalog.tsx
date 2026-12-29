@@ -2,8 +2,10 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { getBrands, getProducts, parseFilters } from "@/lib/products";
 import { PRICE_RANGES } from "@/lib/pricing";
+import { FilterSelect } from "./filter-select";
 import { MoreProducts } from "./more-products";
 import { ProductCard } from "./product-card";
+import { ScrollRow } from "./scroll-row";
 import { SearchBox } from "./search-box";
 
 export type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -43,28 +45,41 @@ async function Results({ basePath, searchParams }: { basePath: string; searchPar
 
   return (
     <>
-      <div className="-mx-4 mt-3 flex gap-2 no-scrollbar overflow-x-auto px-4 pb-1 sm:flex-wrap" aria-label="Brendlar">
+      <ScrollRow label="Brendlar" className="mt-2">
         <Chip href={href({ brand: undefined })} active={!filters.brand}>Hammasi</Chip>
         {brands.map((b) => (
           <Chip key={b.brand} href={href({ brand: b.brand })} active={filters.brand?.toLowerCase() === b.brand.toLowerCase()}>
             {b.brand} <span className="opacity-60">{b.count}</span>
           </Chip>
         ))}
-      </div>
-      <div className="-mx-4 mt-1 flex gap-2 no-scrollbar overflow-x-auto px-4 pb-1 sm:flex-wrap" aria-label="Narx">
-        <Chip href={href({ price: undefined })} active={!filters.price}>Har qanday narx</Chip>
-        {PRICE_RANGES.map((r) => (
-          <Chip key={r.key} href={href({ price: r.key })} active={filters.price === r.key}>{r.label}</Chip>
-        ))}
-      </div>
-      <div className="-mx-4 mt-1 flex gap-4 no-scrollbar overflow-x-auto px-4 text-sm sm:flex-wrap">
-        <Pill href={href({ condition: undefined })} active={!filters.condition}>Barchasi</Pill>
-        <Pill href={href({ condition: "NEW" })} active={filters.condition === "NEW"}>Yangi</Pill>
-        <Pill href={href({ condition: "USED" })} active={filters.condition === "USED"}>Ishlatilgan</Pill>
-        <span className="w-px shrink-0 bg-line" />
-        <Pill href={href({ sort: undefined })} active={!filters.sort || filters.sort === "new"}>Yangilari</Pill>
-        <Pill href={href({ sort: "cheap" })} active={filters.sort === "cheap"}>Arzonroq</Pill>
-        <Pill href={href({ sort: "expensive" })} active={filters.sort === "expensive"}>Qimmatroq</Pill>
+      </ScrollRow>
+      <div className="mt-1 grid auto-cols-[minmax(min-content,1fr)] grid-flow-col gap-2 sm:flex" role="group" aria-label="Filtrlar">
+        <FilterSelect
+          name="Narx"
+          value={filters.price ?? ""}
+          options={[
+            { value: "", label: "Har qanday narx", href: href({ price: undefined }) },
+            ...PRICE_RANGES.map((r) => ({ value: r.key, label: r.label, href: href({ price: r.key }) })),
+          ]}
+        />
+        <FilterSelect
+          name="Holati"
+          value={filters.condition ?? ""}
+          options={[
+            { value: "", label: "Yangi va ishlatilgan", href: href({ condition: undefined }) },
+            { value: "NEW", label: "Yangi", href: href({ condition: "NEW" }) },
+            { value: "USED", label: "Ishlatilgan", href: href({ condition: "USED" }) },
+          ]}
+        />
+        <FilterSelect
+          name="Tartib"
+          value={!filters.sort || filters.sort === "new" ? "" : filters.sort}
+          options={[
+            { value: "", label: "Yangi qo'shilganlar", href: href({ sort: undefined }) },
+            { value: "cheap", label: "Arzonroq", href: href({ sort: "cheap" }) },
+            { value: "expensive", label: "Qimmatroq", href: href({ sort: "expensive" }) },
+          ]}
+        />
       </div>
 
       {filters.q && (
@@ -102,20 +117,6 @@ function Chip({ href, active, children }: { href: string; active: boolean; child
       className={`flex h-10 shrink-0 items-center gap-1.5 rounded-full px-4 text-sm font-bold ${
         active ? "bg-accent text-on-accent" : "pop bg-porcelain text-ink"
       }`}
-    >
-      {children}
-    </Link>
-  );
-}
-
-function Pill({ href, active, children }: { href: string; active: boolean; children: React.ReactNode }) {
-  return (
-    <Link
-      href={href}
-      replace
-      scroll={false}
-      aria-current={active ? "page" : undefined}
-      className={`inline-flex h-10 shrink-0 items-center ${active ? "font-semibold text-ink underline decoration-accent decoration-[3px] underline-offset-4" : "text-ink-soft"}`}
     >
       {children}
     </Link>
