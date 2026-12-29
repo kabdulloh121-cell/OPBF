@@ -489,7 +489,7 @@ test("tezkor e'lon: do'kon botlaridagi savollar, kanaldagi ko'rinish va saqlanga
       "",
       "💰 Narxi: <b>8 500 000 so'm</b>",
       "💳 Bo'lib to'lash: Bor",
-      "🚚 Yetkazib berish: Bor",
+      "🚚 Yetkazib berish: O'zbekiston bo'ylab",
       "",
       "📍 MARKAZ &lt;1&gt;",
       "",
@@ -1007,4 +1007,23 @@ test("yangilangandan keyin kanaldagi sotuvdagi e'lonlar bir marta yangi ko'rinis
   at = await startBot();
   await new Promise((r) => setTimeout(r, 400));
   assert.equal(tg.calls.slice(at).filter((c) => c.method === "editMessageCaption").length, 0);
+});
+
+test("yetkazib berish: hamma e'londa chiqadi, botda o'zgaradi va o'chadi, telefonning «Yo'q»i ustun", async () => {
+  await addPhone("poco");
+  await startBot();
+  const change = async (value: string, menu: RegExp, post: RegExp) => {
+    await answerAll([["=ps:delivery", /qisqa yozing/]]);
+    const at = tg.calls.length;
+    await say(ADMIN, tg.text(ADMIN, value), menu);
+    await tg.waitCount("editMessageCaption", 1, at);
+    assert.match(tg.captions.get(77)!, post);
+  };
+  await answerAll([["=ps:menu", /🚚 Yetkazib berish: O'zbekiston bo'ylab/]]);
+  await change("Viloyatlarga, pullik", /🚚 Yetkazib berish: Viloyatlarga, pullik/, /🚚 Yetkazib berish: Viloyatlarga, pullik/);
+  await change("-", /🚚 Yetkazib berish: <i>o'chirilgan/, /^(?![^]*🚚)/);
+  const footer = { shop: null, username: null, phone: null, delivery: "O'zbekiston bo'ylab" };
+  const post = (delivery?: string) => buildCaption({ name: "iPhone 12", price: 1, condition: "USED", details: { platform: "ios", delivery } }, { footer });
+  assert.match(post("Yo'q"), /🚚 Yetkazib berish: Yo'q/);
+  assert.match(post(), /🚚 Yetkazib berish: O'zbekiston bo'ylab/);
 });

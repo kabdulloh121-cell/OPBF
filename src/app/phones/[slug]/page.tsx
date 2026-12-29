@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getInstallments, getProductBySlug, getRelatedProducts } from "@/lib/products";
 import { conditionLabels } from "@/lib/format";
-import { batteryText, imeiText, kitText, repairedText, warrantyText, type ListingDetails } from "@/lib/listing-details";
+import { batteryText, deliveryText, imeiText, kitText, repairedText, warrantyText, type ListingDetails } from "@/lib/listing-details";
 import { sellerChatUrl } from "@/lib/telegram";
 import { BackButton } from "@/components/back-button";
 import { Gallery } from "@/components/gallery";
@@ -55,7 +55,7 @@ async function ProductDetails({ params }: { params: Params }) {
     ["Komplekt", kitText(details)],
     ["Kafolat", warrantyText(details)],
     ["IMEI", imeiText(details)],
-    ["Yetkazib berish", details.delivery ?? null],
+    ["Yetkazib berish", deliveryText(details, product.delivery)],
   ];
 
   const message = `Salom! ${product.name}${product.storage ? ` ${product.storage}` : ""}${product.color ? `, ${product.color}` : ""} haqida so'ramoqchi edim.`;

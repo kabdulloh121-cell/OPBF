@@ -2,7 +2,7 @@
 // Bot ham, admin panel ham shu fayldan foydalanadi: e'lon ikkalasida bir xil chiqadi.
 import { conditionLabels, formatPrice } from "./format";
 import type { Footer } from "./contact";
-import { batteryText, imeiText, kitText, repairedText, warrantyText, type ListingDetails } from "./listing-details";
+import { batteryText, deliveryText, imeiText, kitText, repairedText, warrantyText, type ListingDetails } from "./listing-details";
 
 export type AdFields = {
   name: string;
@@ -109,7 +109,7 @@ export function buildCaption(p: AdFields, { footer, appUrl, sold, full }: Captio
   const money = [
     `💰 Narxi: ${price}`,
     ...line("💳 Bo'lib to'lash: ", p.installment ? "Bor" : d.installment ? "Yo'q" : null),
-    ...line("🚚 Yetkazib berish: ", d.delivery),
+    ...line("🚚 Yetkazib berish: ", deliveryText(d, footer.delivery)),
   ];
   // Matnni admin o'zi yozgan bo'lsa, u narxdan oldin turadi (do'kon botlaridagi kabi)
   const written = !!p.details && !d.platform;

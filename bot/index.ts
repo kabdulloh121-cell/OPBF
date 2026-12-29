@@ -12,7 +12,7 @@ import { Prisma, PrismaClient, type Product, type ProductCost, type Member, type
 import { slugify } from "../src/lib/slug";
 import { formatPrice, conditionLabels } from "../src/lib/format";
 import { buildCaption, CAPTION_LIMIT, captionLength, channelPost, escapeHtml, footerGroups, miniAppLink, type AdFields } from "../src/lib/channel-post";
-import { getContactUsername, getFooter, CONTACT_KEY, POST_PHONE_KEY, POST_SHOP_KEY } from "../src/lib/contact";
+import { getContactUsername, getFooter, CONTACT_KEY, DELIVERY_OFF, POST_DELIVERY_KEY, POST_PHONE_KEY, POST_SHOP_KEY } from "../src/lib/contact";
 import { CHANNEL_POSTING_KEY, channelName, connectChannel, getChannel, type Channel } from "../src/lib/channel-config";
 import { getInstallmentTerms } from "../src/lib/installments";
 import { formatMoney, moneyChoices, ownMoney, parseMoney, parseRate, priceText, usdToSom, type Money } from "../src/lib/money";
@@ -134,7 +134,7 @@ type PriceTarget =
   | { kind: "draft"; field: "price" | "cost" }
   | { kind: "productPrice"; productId: string }
   | { kind: "externalPrice"; listingId: string; shop: Money }; // shop: admin ko'rgan do'kon narxi
-type PostLine = "shop" | "phone";
+type PostLine = "shop" | "phone" | "delivery";
 type PromptBody =
   | { kind: "contactUsername"; back?: "post" } // back: «Post sozlamalari»dan kelgan
   | { kind: "postLine"; line: PostLine }
@@ -369,6 +369,7 @@ async function showPreview(ctx: MyContext, d: Draft) {
 const POST_LINES: Record<PostLine, { key: string; max: number; ask: string }> = {
   shop: { key: POST_SHOP_KEY, max: 100, ask: "📍 Do'kon nomi va shiorini yozing. Masalan: M-BRO MOBILE — FLAGMAN DUNYOSI" },
   phone: { key: POST_PHONE_KEY, max: 40, ask: "☎ Telefon raqamini postda qanday chiqishi kerak bo'lsa shunday yozing. Masalan: 90 841-38-18" },
+  delivery: { key: POST_DELIVERY_KEY, max: 60, ask: "🚚 Yetkazib berish haqida qisqa yozing. Masalan: O'zbekiston bo'ylab\nHamma telefonning kanaldagi postida va saytdagi sahifasida chiqadi." },
 };
 
 async function showPostSettings(ctx: MyContext) {
@@ -378,15 +379,16 @@ async function showPostSettings(ctx: MyContext) {
   const text = [
     "📝 <b>Post sozlamalari</b>",
     "",
-    "Har bir e'lon oxiridagi doimiy qatorlar. Bir marta kiritasiz, keyin har postga o'zi qo'shiladi.",
+    "Har bir e'londagi doimiy qatorlar. Bir marta kiritasiz, keyin har postga o'zi qo'shiladi.",
     "",
     `📍 Do'kon nomi: ${footer.shop ? escapeHtml(footer.shop) : none}`,
     `📲 Username: ${footer.username ? `@${escapeHtml(footer.username)}` : none}`,
     `☎ Telefon: ${footer.phone ? escapeHtml(footer.phone) : none}`,
+    `🚚 Yetkazib berish: ${footer.delivery ? escapeHtml(footer.delivery) : "<i>o'chirilgan</i>"}`,
     "",
     end ? `Post oxiri shunday chiqadi:\n\n${end}` : "Hozircha post oxiriga hech narsa qo'shilmaydi.",
   ].join("\n");
-  const kb = new InlineKeyboard().text("📍 Do'kon nomi", "ps:shop").text("📲 Username", "ps:user").row().text("☎ Telefon", "ps:phone");
+  const kb = new InlineKeyboard().text("📍 Do'kon nomi", "ps:shop").text("📲 Username", "ps:user").row().text("☎ Telefon", "ps:phone").text("🚚 Yetkazib berish", "ps:delivery");
   if (drafts.get(ctx.from!.id)?.step === "confirm") kb.row().text("⬅️ E'longa qaytish", "ps:back");
   await ctx.reply(text, { parse_mode: "HTML", reply_markup: kb });
 }
@@ -396,8 +398,9 @@ async function savePostLine(ctx: MyContext, line: PostLine, text: string) {
   const value = text.split(/\s*\n\s*/).filter(Boolean).join(" / ");
   if (value.length > max) return ctx.reply(`Qisqaroq yozing: ko'pi bilan ${max} belgi.`);
   prompts.delete(ctx.from!.id);
-  if (value === "-") await db.setting.deleteMany({ where: { key } });
-  else await saveSetting(key, value);
+  if (value === "-" && line !== "delivery") await db.setting.deleteMany({ where: { key } });
+  else await saveSetting(key, value === "-" ? DELIVERY_OFF : value);
+  if (line === "delivery") await refreshApp();
   await ctx.reply(value === "-" ? "🗑 O'chirildi." : "✅ Saqlandi. Kanaldagi e'lonlar ham birin-ketin yangilanadi.");
   refreshChannelPosts().catch((e) => console.error("Kanal e'lonlarini yangilab bo'lmadi:", e));
   return showPostSettings(ctx);
@@ -1488,7 +1491,7 @@ bot.callbackQuery(/^w:f:(\w+)$/, async (ctx) => {
   await ask(ctx, d);
 });
 
-bot.callbackQuery(/^ps:(menu|shop|user|phone|back)$/, async (ctx) => {
+bot.callbackQuery(/^ps:(menu|shop|user|phone|delivery|back)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   const what = ctx.match[1];
   if (what === "menu") return showPostSettings(ctx);

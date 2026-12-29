@@ -33,6 +33,8 @@ export function kitText(d: ListingDetails) {
 }
 // «30 kun» -> «do'kondan 30 kun»
 export const warrantyText = (d: ListingDetails) => (d.warranty && /^\d+\s*(kun|oy|yil)$/i.test(d.warranty) ? `do'kondan ${d.warranty}` : (d.warranty ?? null));
+// Shu telefon uchun «Yo'q» deyilgan bo'lsa, umumiy yozuv («O'zbekiston bo'ylab») chiqmaydi
+export const deliveryText = (d: ListingDetails, everywhere?: string | null) => (d.delivery === "Yo'q" ? d.delivery : everywhere || d.delivery || null);
 export const imeiText = (d: ListingDetails) =>
   d.imei_registered ? (d.imei_registered === "Ha" ? "✅ Ro'yxatdan o'tgan" : "❌ Ro'yxatdan o'tmagan") : null;
 export const batteryText = (battery: string | null | undefined, d: ListingDetails) => [battery, d.battery_condition].filter(Boolean).join(", ") || null;

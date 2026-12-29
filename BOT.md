@@ -34,7 +34,7 @@ Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: «Tezkor»
 - Kanaldagi post ko'rinishi `src/lib/channel-post.ts` da. O'zgarsa, `bot/index.ts` dagi `POST_STYLE` ni oshiring: bot sotuvdagi e'lonlarni kanalda o'zi yangilaydi (har biri 3 soniya).
 - Eski do'kon e'lonida xato yozuv bo'lsa: 📋 Ro'yxat → «Tavsifini o'zgartirish». `Komplekt: ...`, `Kafolat: ...`, `IMEI: ...` qatorlari oxirida tursa, postda xususiyatlar qatoriga chiqadi.
 - Tannarx alohida jadvalda (`ProductCost`), faqat botda adminga ko'rinadi. Kanalga va Mini App'ga chiqmaydi.
-- **📝 Post sozlamalari** (📣 Kanalga e'lon ichida va e'lonni ko'rib chiqishda): har post oxiridagi do'kon nomi, username va telefon.
+- **📝 Post sozlamalari** (📣 Kanalga e'lon ichida va e'lonni ko'rib chiqishda): har post oxiridagi do'kon nomi, username va telefon. «🚚 Yetkazib berish» hamma telefonga bitta yozuv (boshida «O'zbekiston bo'ylab»), kanal postida va saytda chiqadi; `-` yozilsa o'chadi. Telefonning o'zida «Yo'q» tanlangan bo'lsa, «Yo'q» chiqadi.
 - Kanal ulangan bo'lsa, 1024 belgidan uzun post joylanmaydi (Telegram chegarasi).
 
 ## «Telefonimni sotaman»

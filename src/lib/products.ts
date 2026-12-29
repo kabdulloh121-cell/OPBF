@@ -1,7 +1,7 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { db } from "./db";
-import { getContactUsername } from "./contact";
+import { getContactUsername, getDelivery } from "./contact";
 import { getInstallmentTerms } from "./installments";
 import { PRICE_RANGES, type PriceRangeKey } from "./pricing";
 import { searchProductIds } from "./search";
@@ -118,7 +118,7 @@ export async function getProductBySlug(slug: string) {
   if (!product) return null;
   // Yagona aloqa username'i; sozlanmagan bo'lsa, eski sotuvchi username'i
   const contact = (await getContactUsername(db)) ?? product.seller.username;
-  return { ...product, contact };
+  return { ...product, contact, delivery: await getDelivery(db) };
 }
 
 // Bo'lib to'lash shartlari: yoqilgan telefonlar uchun bitta (admin panelda o'zgartiriladi)
