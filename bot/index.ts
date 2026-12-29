@@ -2,6 +2,7 @@
 // Xaridorlar botda faqat Mini App tugmasini ko'radi.
 // Ishga tushirish: npm run bot  (long polling, alohida jarayon)
 import "dotenv/config";
+import "./safe-log"; // boshqa importlardan oldin: logda token ko'rinmasin
 import { randomUUID } from "node:crypto";
 import { Bot, InlineKeyboard, InputFile, Keyboard, GrammyError, type Context } from "grammy";
 import { run, sequentialize, type RunnerHandle } from "@grammyjs/runner";
