@@ -276,6 +276,7 @@ test("pastki panel: admin hamma tugmani, e'lon paytida faqat bekor qilishni, xar
     ["➕ Yangi e'lon", "📋 Ro'yxat"],
     ["⚙️ Boshqaruv", "ℹ️ Yordam"],
     ["📣 Kanalga e'lon", "✉️ Aloqa"],
+    ["📊 Hisobot"],
     ["📨 Kutilayotgan e'lonlar"],
     ["🏪 Botlar"],
     ["🛍 Mini App"],

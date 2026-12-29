@@ -331,3 +331,82 @@ test("«Kutilayotgan e'lonlar» narx so'rovini ham ko'rsatadi, xaridor tugmani b
   await press(button(again, /Tasdiqlash/));
   assert.equal((await product(1)).price, 7_600_000);
 });
+
+// ---------- Hisobot ----------
+
+const report = async (send: () => void, method = "sendMessage") => {
+  const at = tg.calls.length;
+  send();
+  let found: Call | undefined;
+  await until(() => !!(found = tg.calls.slice(at).find((c) => c.method === method && /Hisobot:/.test(String(c.body.text)))), "hisobot");
+  return String(found!.body.text);
+};
+const ownPhone = async (id: string, price: number, cost?: { value: number; currency: string }) => {
+  await db.member.upsert({ where: { telegramId: BigInt(ADMIN) }, update: {}, create: { telegramId: BigInt(ADMIN) } });
+  await db.product.create({
+    data: { id, slug: id, name: id, brand: "Apple", price, sellerId: BigInt(ADMIN), stock: 1, cost: cost && { create: cost } },
+  });
+};
+
+test("hisobot: tannarxi noma'lum telefon foydaga qo'shilmaydi, do'kon sotgani kirmaydi", async () => {
+  await db.setting.create({ data: { key: "usdRate", value: "12700" } });
+  await ownPhone("iPhone A", 5_000_000, { value: 4_000_000, currency: "UZS" });
+  await ownPhone("iPhone B", 3_810_000, { value: 200, currency: "USD" });
+  await ownPhone("iPhone C", 7_000_000);
+  await ownPhone("iPhone D", 1_000_000);
+  await startBot();
+  for (const id of ["iPhone A", "iPhone B", "iPhone C"]) await press(`sold:${id}`);
+  await onSale(1);
+  assert.equal((await post("sold", { shopId: 1, externalPhoneId: 1 })).status, 200);
+  assert.deepEqual(await db.sale.findFirst({ where: { external: true }, select: { price: true } }), { price: 8_100_000 });
+
+  const text = (await report(() => tg.push(tg.text(ADMIN, "📊 Hisobot")))).replace(/\u00a0/g, " ");
+  assert.match(text, /Sotildi: <b>3 ta/);
+  assert.match(text, /Tushum: 15 810 000 so'm/);
+  assert.match(text, /Tannarx: 6 540 000 so'm/);
+  assert.match(text, /Foyda: <b>2 270 000 so'm/);
+  assert.match(text, /O'rtacha foyda: 1 135 000 so'm/);
+  assert.match(text, /1 ta telefonning tannarxi noma'lum/);
+  assert.match(text, /Hozir sotuvda: 1 ta\n {3}tannarxi: 0 so'm \(1 tasiniki noma'lum\)/);
+  assert.match(await report(() => tg.push(tg.press(ADMIN, "rep:month")), "editMessageText"), /3 ta/);
+});
+
+test("hisobot: sotuv ko'p bo'lsa ham bitta xabarga sig'adi", async () => {
+  await db.sale.createMany({ data: Array.from({ length: 150 }, (_, i) => ({ productId: `s${i}`, name: `Samsung Galaxy S24 Ultra & ${i}`, brand: "Samsung", price: 9_000_000, cost: 8_000_000 })) });
+  await startBot();
+  const text = await report(() => tg.push(tg.text(ADMIN, "/hisobot")));
+  assert.ok(text.length <= 4096, String(text.length));
+  assert.match(text, /Sotildi: <b>150 ta/);
+  assert.match(text, /… va yana \d+ ta\n\n📦 Hozir sotuvda/);
+});
+
+test("hisobotni oddiy odam ocholmaydi", async () => {
+  await startBot();
+  const at = tg.calls.length;
+  await press("rep:today", 2001);
+  tg.push(tg.text(2001, "/hisobot"));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(tg.calls.slice(at).filter((c) => /Hisobot:/.test(String(c.body.text))).length, 0);
+});
+
+test("tavsiya etilgan narx tugmasi: bir bosishda joylaydi, do'kon narxni o'zgartirgan bo'lsa joylamaydi", async () => {
+  await startBot();
+  const suggest = async (id: number) => {
+    const at = tg.calls.length;
+    await post("listings", phone(id, { markupMode: "manual", markupAmount: 0 }));
+    const ask = await tg.waitFor(ADMIN, new RegExp(`Yangi e'lon[^]*iPhone ${id}\\b`), at);
+    await tg.waitFor(ADMIN2, /Yangi e'lon/, at);
+    tg.push(tg.press(ADMIN, button(ask, /tasdiqlash/i)));
+    return button(await tg.waitFor(ADMIN, /Yakuniy narxni/, at), /8.030.000/);
+  };
+  const first = await suggest(1);
+  const at = tg.calls.length;
+  tg.push(tg.press(ADMIN, first));
+  await tg.waitFor(ADMIN, /Mini App'ga qo'shildi/, at);
+  assert.equal((await product(1)).price, 8_030_000);
+
+  const second = await suggest(2);
+  await setPrice(2, 9_000_000);
+  assert.match(await press(second), /Narx hozirgina o'zgardi/);
+  assert.equal(await db.product.count({ where: { externalPhoneId: 2 } }), 0);
+});
