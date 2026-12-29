@@ -110,7 +110,7 @@ export async function POST(req: Request) {
     }
 
     // Adminlarga xabar javobdan keyin ketadi: Telegram sekin bo'lsa ham do'kon-bot kutib qolmaydi va e'lonni qayta yubormaydi
-    after(() => notifyAdmins(result.listing, result.replaced, buffers).catch((e) => console.error("[external] adminlarga xabar:", e)));
+    after(() => notifyAdmins(result.listing, result.replaced, buffers).catch((e) => console.error("[external] adminlarga xabar:", e instanceof Error ? e.message : e)));
     return Response.json({ ok: true, id: result.listing.id });
   } catch (e) {
     console.error("[external] yangi e'lonni qabul qilib bo'lmadi:", e instanceof Error ? e.message : e);

@@ -12,6 +12,7 @@ export class FakeTelegram {
   editDelaysMs: number[] = []; // kanal izohini tahrirlash so'rovlari navbat bilan shuncha kechikadi
   captions = new Map<number, string>(); // kanaldagi e'lonlarning hozirgi matni
   chats = new Map<string, Record<string, unknown>>(); // getChat: id yoki "@nom" bo'yicha
+  dropMethods = new Set<string>(); // shu so'rovlarda aloqa javobsiz uziladi
   botRights: Record<string, unknown> = {}; // getChatMember: botning kanaldagi huquqlari
   private pending: Update[] = [];
   private waiting: ServerResponse | null = null;
@@ -33,6 +34,7 @@ export class FakeTelegram {
       const body = raw.startsWith("{") ? (JSON.parse(raw) as Record<string, unknown>) : chatId ? { chat_id: Number(chatId) } : {};
       if (method === "getUpdates") return this.poll(res, Number(body.offset ?? 0));
       this.calls.push({ method, body, at: Date.now() });
+      if (this.dropMethods.has(method)) return req.socket.destroy();
       if (method === "getChat" && !this.chats.has(String(body.chat_id))) {
         res.statusCode = 400;
         return res.end(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: chat not found" }));

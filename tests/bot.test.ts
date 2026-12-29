@@ -103,6 +103,7 @@ beforeEach(async () => {
   tg.captions.clear();
   tg.chats.clear();
   tg.botRights = {};
+  tg.dropMethods.clear();
   tg.calls = [];
   log = "";
 });
@@ -910,4 +911,15 @@ test("do'kon dollarda yuborsa, ustama ham dollarda; so'mli telefonga kichik narx
   await pressAndWait(`ext:approve:${uzs.id}`, /narxi: 8 900 000/);
   assert.equal((await updateExternalPrice(db, other, 700)).kind, "unclear");
   assert.equal((await db.product.findFirstOrThrow({ where: { externalPhoneId: 78 } })).price, 8_900_000);
+});
+
+test("Telegram bilan aloqa uzilsa, xato logga tushadi, lekin bot tokeni ko'rinmaydi", async () => {
+  await startBot();
+  tg.dropMethods.add("sendMessage");
+  tg.push(tg.text(BUYER, "/start"));
+  for (let i = 0; i < 200 && !/Bot xatosi/.test(log); i++) await new Promise((r) => setTimeout(r, 25));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.match(log, /Bot xatosi[^]*sendMessage/);
+  assert.match(log, /bot<TOKEN YASHIRILDI>\/sendMessage/);
+  assert.doesNotMatch(log, /1:SINOV/);
 });
