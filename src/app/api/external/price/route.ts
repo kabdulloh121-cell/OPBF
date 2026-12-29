@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { validExternalSecret } from "@/lib/external-auth";
+import { externalDenied, validExternalSecret } from "@/lib/external-auth";
 import { syncExternalPrice } from "@/lib/external-price";
 import { MAX_PRICE, MAX_USD } from "@/lib/money";
 
@@ -17,8 +17,9 @@ const bodySchema = z
   .refine((b) => b.currency !== "USD" || b.price <= MAX_USD, { path: ["price"], message: "Dollardagi narx juda katta" });
 
 export async function POST(req: Request) {
+  const denied = externalDenied(req, "other");
+  if (denied) return denied;
   const secret = req.headers.get("x-external-secret");
-  if (!validExternalSecret(secret)) return Response.json({ error: "Ruxsat yo'q" }, { status: 403 });
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return Response.json({ error: "Ma'lumot noto'g'ri", details: parsed.error.flatten() }, { status: 400 });

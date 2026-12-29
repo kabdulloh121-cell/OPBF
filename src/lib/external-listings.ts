@@ -127,7 +127,12 @@ export function updateExternalPrice(db: PrismaClient, key: ExternalKey, price: n
     const pending = (await tx.externalListing.findMany({ where: pendingWhere })).filter((l) => l.price !== price || l.currency !== currencyFor(l));
     if (pending.length) {
       const listings = [];
-      for (const l of pending) listings.push(await tx.externalListing.update({ where: { id: l.id }, data: { price, currency: currencyFor(l) } }));
+      for (const l of pending) {
+        const currency = currencyFor(l);
+        // Valyuta almashsa, eski ustama (masalan 100 000 so'm) yangi narxga qo'shilib ketmasin: yakuniy narxni admin yozadi
+        const markup = currency === l.currency ? {} : { markupMode: "manual", markupAmount: 0 };
+        listings.push(await tx.externalListing.update({ where: { id: l.id }, data: { price, currency, ...markup } }));
+      }
       return { kind: "pending" as const, listings };
     }
 
@@ -135,7 +140,8 @@ export function updateExternalPrice(db: PrismaClient, key: ExternalKey, price: n
     const listing = current && (await tx.externalListing.findFirst({ where: { productId: current.id } }));
     if (!current || !listing) return { kind: "none" as const };
     const currency = currencyFor(listing);
-    if (listing.price === price && listing.currency === currency) return { kind: "same" as const };
+    // Avval valyutasiz kelgan «350» endi «350 $» bo'lib kelsa ham narx o'sha: admin uni tasdiqlashda aniqlagan
+    if (listing.price === price && (listing.currency === currency || unclearPrice(listing))) return { kind: "same" as const };
     const sent: Money = { currency, value: price };
     const own = current.priceUsd === null ? current.price : current.priceUsd;
     const next: Money = { currency, value: price + own - listing.price };
