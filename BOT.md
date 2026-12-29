@@ -7,7 +7,7 @@ Tizim ikki qismdan iborat: **Mini App** (xaridorlar ko'radi, saytga hech kim kir
 | Rol | Kim | Nima qila oladi |
 | --- | --- | --- |
 | **Superadmin** | `TELEGRAM_ADMIN_IDS` dagi odam | Telefon qo'shadi, narx/tavsifni o'zgartiradi, sotildi/o'chirish, kanal tugmasi, aloqa username'i |
-| **Xaridor** | Boshqa hamma | Botda faqat Mini App tugmasi, Mini App'da ko'radi va «Sotuvchiga yozish» bosadi |
+| **Xaridor** | Boshqa hamma | Mini App'da ko'radi va «Sotuvchiga yozish» bosadi, botda «Telefonimni sotaman» orqali o'z telefonini taklif qiladi |
 
 Sotuvchilar va do'konlar yo'q: hamma telefonni bitta superadmin sotadi. Xaridor «Sotuvchiga yozish» ni bossa, **aloqa username'i**ga yoziladi.
 
@@ -34,6 +34,12 @@ Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: «Tezkor»
 - Tannarx alohida jadvalda (`ProductCost`), faqat botda adminga ko'rinadi. Kanalga va Mini App'ga chiqmaydi.
 - **📝 Post sozlamalari** (📣 Kanalga e'lon ichida va e'lonni ko'rib chiqishda): har post oxiridagi do'kon nomi, username va telefon.
 - Kanal ulangan bo'lsa, 1024 belgidan uzun post joylanmaydi (Telegram chegarasi).
+
+## «Telefonimni sotaman»
+
+- Xaridor `/start` ostidagi tugmani bosadi: rasm (1–5) → model → xotira → holati → narx (yoki «Narxini siz ayting») → yuborish. Username'i yo'q odamdan telefon raqami so'raladi.
+- Taklif hamma superadminga rasmlari bilan boradi: **Yozish**, **Kerak emas** (egasiga bot javob yozadi), **Sotib oldim, e'longa qo'yish** (rasm, model va xotira tayyor e'lon boshlanadi, tannarx va sotuv narxini admin yozadi). Birinchi bosgan admin hisoblanadi.
+- Javobsiz takliflar «📨 Kutilayotgan e'lonlar»da turadi. Bir odam bir vaqtda 3 ta, bir kunda 5 ta taklif yubora oladi. Superadminda bu tugma chiqmaydi.
 
 ## Dollar narxi
 
@@ -99,6 +105,7 @@ Tugmalar xabar yozish maydoni ostidagi panelda turadi. E'lon to'ldirilayotganda 
 | 📣 Kanalga e'lon | superadmin | Kanal ulash yoki almashtirish, e'lonni yoqish/o'chirish |
 | 🛍 Mini App | superadmin | Mini App'ni (Admin bo'limi bilan) ochadigan tugma yuboradi |
 | 🛍 Telefonlarni ko'rish | xaridor | Mini App'ni ochadi |
+| 💵 Telefonimni sotaman | xaridor | Telefonini adminlarga taklif qiladi |
 | `/kurs`, `/kurs 12100` | superadmin | Dollar kursini o'zgartiradi |
 | ℹ️ Yordam, `/help` | superadmin | Qisqa yo'riqnoma |
 | Telefon nomini yozish | superadmin | Shu nom bo'yicha qidiradi |

@@ -23,6 +23,7 @@ import { recordSale } from "../src/lib/sales";
 import type { ListingDetails, Platform } from "../src/lib/listing-details";
 import { DraftStore, type Draft, type Restored } from "./drafts";
 import { fieldsFor, optionsFor, withUnit, type Field } from "./listing-fields";
+import { offerButtons, SELL_BUTTON, SellOffers, sendOffer } from "./sell-offers";
 import { guessBrand, imageIdFromUrl, parseUsername } from "../src/lib/text";
 import { pendingListingText, pendingListingButtons, finalPrice, shopMoney } from "../src/lib/external-listing-view";
 import { lockExternalPhone, onSale, unclearPrice } from "../src/lib/external-listings";
@@ -125,6 +126,7 @@ async function activeChannel() {
 // ---------- Yangi telefon qo'shish suhbati ----------
 
 const drafts = new DraftStore(db);
+const offers = new SellOffers(db, bot.api, SUPERADMIN_IDS);
 
 // Matn kutilayotgan boshqa so'rovlar (aloqa username, joylangan telefon narxi va tavsifi,
 // yoki "telefon savdo botlari" oilasidan kelgan e'lonni qo'lda narx bilan tasdiqlash)
@@ -580,8 +582,13 @@ async function finishApproval(ctx: MyContext, listing: ExternalListing, money: M
 }
 
 async function showPendingExternalList(ctx: MyContext) {
-  const items = await db.externalListing.findMany({ where: { status: "pending" }, orderBy: { createdAt: "asc" }, take: 20 });
-  if (!items.length) return ctx.reply("📨 Hozircha kutilayotgan e'lon yo'q.");
+  const [items, sellers] = await Promise.all([
+    db.externalListing.findMany({ where: { status: "pending" }, orderBy: { createdAt: "asc" }, take: 20 }),
+    offers.waiting(),
+  ]);
+  if (sellers.length) await ctx.reply(`💵 Odamlar taklif qilgan telefonlar: ${sellers.length} ta`);
+  for (const o of sellers) await sendOffer(bot.api, ctx.from!.id, o);
+  if (!items.length) return sellers.length ? undefined : ctx.reply("📨 Hozircha kutilayotgan e'lon yo'q.");
   await ctx.reply(`📨 Kutilayotgan e'lonlar: ${items.length} ta`);
   for (const listing of items) {
     const images = await db.image.findMany({ where: { id: { in: listing.imageIds } } });
@@ -1164,7 +1171,7 @@ bot.use(async (ctx, next) => {
 
 function helpFor(a: Actor) {
   if (a.kind === "buyer") {
-    return "Salom! Bu telefonlar bozori. Telefonlarni ko'rish va sotuvchiga yozish uchun pastdagi tugmani bosing.";
+    return "Salom! Bu telefonlar bozori. Telefonlarni ko'rish va sotuvchiga yozish uchun pastdagi tugmani bosing.\n\nTelefoningizni sotmoqchi bo'lsangiz, «Telefonimni sotaman»ni bosing.";
   }
   return [
     "Salom! Telefonlarni shu yerdan boshqarasiz.",
@@ -1187,7 +1194,10 @@ async function sendStart(ctx: MyContext) {
   const a = ctx.actor;
   if (a.kind === "buyer") {
     // Pastki panelda emas, xabar matni ostida (inline) tugma: Mini App shu yerdan ham to'g'ridan-to'g'ri ochiladi
-    const kb = miniAppHttps ? new InlineKeyboard().webApp("🛍 Telefonlarni ko'rish", miniAppHttps) : undefined;
+    await offers.drop(a.id);
+    const kb = new InlineKeyboard();
+    if (miniAppHttps) kb.webApp("🛍 Telefonlarni ko'rish", miniAppHttps).row();
+    kb.add(SELL_BUTTON);
     return ctx.reply(helpFor(a), { reply_markup: kb });
   }
   return ctx.reply(helpFor(a), { parse_mode: "HTML", reply_markup: menuFor(a) });
@@ -1207,9 +1217,10 @@ bot.use(async (ctx, next) => {
   await next();
 });
 
-// Xaridor uchun boshqa hech narsa yo'q: Mini App tugmasini ko'rsatamiz
+// Xaridor uchun faqat ikki ish bor: telefonini taklif qilish va Mini App tugmasi
 bot.use(async (ctx, next) => {
   if (isStaff(ctx.actor)) return next();
+  if (await offers.handle(ctx)) return;
   if (ctx.callbackQuery) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
   return sendStart(ctx);
 });
@@ -1714,6 +1725,41 @@ bot.callbackQuery(/^ext:(approve|reject):(.+)$/, async (ctx) => {
   await finishApproval(ctx, listing, money);
 });
 
+// Odamlar taklif qilgan telefon («Telefonimni sotaman»)
+bot.callbackQuery(/^offer:(no|buy):(.+)$/, async (ctx) => {
+  const id = ctx.match[2];
+  if (ctx.match[1] === "no") {
+    const o = await offers.review(id, "rejected", ctx.from);
+    if (!o) return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
+    await ctx.answerCallbackQuery({ text: "Egasiga javob yuborilyapti" });
+    await ctx.editMessageReplyMarkup().catch(() => {}); // ro'yxatdan ochilgan nusxa
+    if (!(await offers.tellRejected(o))) await ctx.reply("⚠️ Egasiga javob yetib bormadi: u botni to'xtatgan.");
+    return;
+  }
+  const uid = ctx.from.id;
+  if (drafts.get(uid)) return ctx.answerCallbackQuery({ text: "Avval boshlangan e'lonni tugating yoki bekor qiling.", show_alert: true });
+  if (await db.product.findUnique({ where: { id }, select: { id: true } })) return ctx.answerCallbackQuery({ text: "Bu telefon allaqachon e'longa qo'yilgan", show_alert: true });
+  const o = (await offers.review(id, "bought", ctx.from)) ?? (await db.sellOffer.findUnique({ where: { id } }));
+  if (o?.status !== "bought") return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
+  await ctx.answerCallbackQuery();
+  await ctx.editMessageReplyMarkup({ reply_markup: offerButtons(o) }).catch(() => {}); // ro'yxatdan ochilgan nusxa
+
+  // Rasm, model va xotira taklifdan olinadi, qolganini admin to'ldiradi. Telefon id'si taklifniki: ikki marta joylanmaydi
+  const d = newDraft(/iphone|айфон/i.test(o.model!) ? "ios" : "android");
+  d.productId = o.id;
+  d.photos = [...o.photos];
+  d.answers = { model: o.model, storage: o.storage };
+  d.step = o.storage ? "storage" : "model";
+  advance(d);
+  drafts.set(uid, d);
+  prompts.delete(uid);
+  await ctx.reply(`➕ <b>${escapeHtml(o.model!)}</b> e'loni boshlandi. Rasm${o.storage ? ", model va xotira" : " va model"} taklifdan olindi, qolganini to'ldiring.`, {
+    parse_mode: "HTML",
+    reply_markup: cancelPanel(),
+  });
+  await ask(ctx, d);
+});
+
 bot.callbackQuery(/^inst:(on|off):(.+)$/, async (ctx) => {
   const on = ctx.match[1] === "on";
   const existing = await loadProduct(ctx, ctx.match[2]);
@@ -1831,6 +1877,7 @@ async function main() {
   if (!(await getChannel(db))) console.warn(`Ogohlantirish: kanal ulanmagan, kanalga e'lon qilinmaydi. Botda «${MENU.channel}» tugmasidan ulang.`);
   if (!REVALIDATE_SECRET) console.warn("Ogohlantirish: REVALIDATE_SECRET yo'q, yangi telefon Mini App'da 1 soatgacha kechikishi mumkin.");
 
+  await offers.cleanup();
   // Xabarlarni qabul qilishdan oldin tiklaymiz: aks holda birinchi javob e'lonsiz qabul qilinadi
   const restored = await drafts.load(SUPERADMIN_IDS);
   for (const r of restored) {

@@ -16,7 +16,7 @@ export type Field = {
   condition?: (a: Answers) => boolean; // bajarilmasa, savol berilmaydi
 };
 
-const STORAGE = ["16 GB", "32 GB", "64 GB", "128 GB", "256 GB", "512 GB", "1 TB", "2 TB"];
+export const STORAGE = ["16 GB", "32 GB", "64 GB", "128 GB", "256 GB", "512 GB", "1 TB", "2 TB"];
 const RAM_ANDROID = ["1 GB", "2 GB", "3 GB", "4 GB", "6 GB", "8 GB", "12 GB", "16 GB", "24 GB"];
 const WORKS = ["✅ Ishlaydi", "❌ Ishlamaydi"];
 const YES_NO = ["Bor", "Yo'q"];

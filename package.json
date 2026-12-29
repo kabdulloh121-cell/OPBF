@@ -13,7 +13,7 @@
     "build:local": "next build",
     "local": "node scripts/local.mjs",
     "bot": "tsx bot/index.ts",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts"
   },
   "dependencies": {
     "@grammyjs/runner": "^2.0.3",

@@ -85,6 +85,12 @@ export class FakeTelegram {
     return { message: { ...this.message(uid), chat_shared: { request_id: 1, chat_id: chatId } } };
   }
 
+  contact(uid: number, phone: string, ownerId = uid) {
+    return { message: { ...this.message(uid), contact: { phone_number: phone, first_name: "U", user_id: ownerId } } };
+  }
+
+  noUsername = new Set<number>(); // Telegram username'i yo'q odamlar
+
   press(uid: number, data: string) {
     return {
       callback_query: { id: String(this.nextMessage++), from: this.user(uid), chat_instance: "1", data, message: { ...this.message(uid), text: "x" } },
@@ -115,7 +121,7 @@ export class FakeTelegram {
   }
 
   private user(id: number) {
-    return { id, is_bot: false, first_name: `U${id}`, username: `user_${id}` };
+    return { id, is_bot: false, first_name: `U${id}`, username: this.noUsername.has(id) ? undefined : `user_${id}` };
   }
 
   private message(uid: number) {
