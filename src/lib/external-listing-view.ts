@@ -1,9 +1,6 @@
-// Diqqat: bu fayl Next.js API route'lari TOMONIDAN HAM, bot/index.ts (tsx, Next.js'dan
-// tashqarida) TOMONIDAN HAM import qilinadi — shuning uchun "server-only" import qilinMAYDI
-// (u faqat Next.js bundler ichida ishlaydi, tsx orqali to'g'ridan-to'g'ri ishga tushirilganda
-// "Cannot find module" xatosi beradi).
+// Do'kon botidan kelgan e'lonning adminlarga boradigan matni va tugmalari. Faqat bot ishlatadi (tsx): "server-only" yozilmaydi.
 import { formatPrice } from "./format";
-import { formatMoney, priceText, type Currency, type Money, type Priced } from "./money";
+import { formatMoney, type Currency, type Money } from "./money";
 import { escapeHtml } from "./channel-post";
 import { imeiText, kitText, repairedText, warrantyText, type ListingDetails } from "./listing-details";
 import { unclearPrice } from "./external-listings";
@@ -66,17 +63,4 @@ export function pendingListingButtons(l: ListingPrice & { id: string }) {
       ? { text: "✅ Tasdiqlash", callback_data: `ext:approve:${l.id}` }
       : { text: "✏️ Narx kiritib tasdiqlash", callback_data: `ext:approve:${l.id}` };
   return [[approve], [{ text: "❌ Rad etish", callback_data: `ext:reject:${l.id}` }]];
-}
-
-export function priceChangedText(p: Priced & { name: string }, before: Priced, shop: string) {
-  return `💰 <b>${escapeHtml(p.name)}</b> (${escapeHtml(shop)}): do'kon narxni o'zgartirdi.\n${priceText(before)} → <b>${priceText(p)}</b>`;
-}
-
-// Yangi narxni o'zimiz hisoblay olmadik: telefonda eski narx turibdi
-export function priceUnclearText(p: Priced & { name: string }, sent: Money, shop: string) {
-  const given = unclearPrice({ price: sent.value, currency: sent.currency }) ? `${formatPrice(sent.value)} (so'mmi yoki dollarmi, noaniq)` : formatMoney(sent);
-  return [
-    `⚠️ <b>${escapeHtml(p.name)}</b> (${escapeHtml(shop)}): do'kon yangi narx yubordi: <b>${given}</b>.`,
-    `Mini App'da eski narx turibdi: ${priceText(p)}. Kerak bo'lsa, uni o'zingiz o'zgartiring.`,
-  ].join("\n");
 }

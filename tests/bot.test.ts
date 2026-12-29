@@ -3,13 +3,16 @@
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { parseMoney, parseRate, priceText, usdToSom } from "../src/lib/money";
 import { changePrice, nextOldPrice } from "../src/lib/pricing";
 import { getUsdRate, setUsdRate } from "../src/lib/usd";
 import { searchProductIds, searchWords } from "../src/lib/search";
-import { acceptListing, markExternalSold, removeExternal, updateExternalPrice, type NewListing } from "../src/lib/external-listings";
+import { acceptListing, markExternalSold, removeExternal, type NewListing } from "../src/lib/external-listings";
+import { priceBatchView, requestPrice, reviewPrice } from "../src/lib/external-prices";
 import { buildCaption } from "../src/lib/channel-post";
 import { kitText } from "../src/lib/listing-details";
 import { EXTERNAL_SHOPS } from "../src/lib/external-shops";
@@ -27,6 +30,14 @@ let root: string;
 let bot: ChildProcess | null = null;
 let log = "";
 
+async function freePort() {
+  const s = createServer().listen(0, "127.0.0.1");
+  await once(s, "listening");
+  const { port } = s.address() as AddressInfo;
+  s.close();
+  return port;
+}
+
 async function startBot(channelId = "-100500") {
   const since = tg.calls.length;
   const child = spawn(process.execPath, ["--import", "tsx", "bot/index.ts"], {
@@ -41,6 +52,7 @@ async function startBot(channelId = "-100500") {
       SITE_URL: "",
       SITE_INTERNAL_URL: "",
       REVALIDATE_SECRET: "",
+      SHOP_API_PORT: String(await freePort()),
     },
   });
   bot = child;
@@ -96,6 +108,7 @@ beforeEach(async () => {
   await db.sale.deleteMany();
   await db.image.deleteMany();
   await db.externalListing.deleteMany();
+  await db.externalPriceBatch.deleteMany();
   await db.botDraft.deleteMany();
   await db.member.deleteMany();
   await db.setting.deleteMany();
@@ -668,27 +681,44 @@ test("do'kon telefonni olib tashlasa, telefon, rasmi va navbatdagi e'lon o'chadi
   assert.deepEqual([await db.product.count(), await db.image.count()], [0, 0]);
 });
 
+// Do'kon yangi narx yubordi, admin tasdiqladi
+async function newPrice(price: number, currency?: "UZS" | "USD", key = KEY) {
+  const r = await requestPrice(db, key, price, currency);
+  assert.ok(r.kind === "waiting", r.kind);
+  const [w] = (await priceBatchView(db, r.batchId))!.ready;
+  assert.ok(w, "narxni admin o'zi yozishi kerak");
+  assert.equal((await reviewPrice(db, w.change.id, w.tag, { id: ADMIN, name: "Ali" }, "approve")).kind, "approved");
+  return db.product.findUniqueOrThrow({ where: { id: w.product.id } });
+}
+
+// Yangi narxni hisoblab bo'lmadi: admin o'zi yozadi
+async function needsAdmin(price: number, key = KEY) {
+  const r = await requestPrice(db, key, price);
+  assert.ok(r.kind === "waiting");
+  const view = (await priceBatchView(db, r.batchId))!;
+  assert.deepEqual([view.waiting, view.ready.length], [1, 0]);
+}
+
 test("do'kon narxni o'zgartirsa, ustama saqlanadi va tushgan narx chegirma bo'lib ko'rinadi", async () => {
   const listing = await sendNew();
-  const waiting = await updateExternalPrice(db, KEY, 9_000_000);
-  assert.ok(waiting.kind === "pending" && waiting.listings[0].price === 9_000_000);
+  const waiting = await requestPrice(db, KEY, 9_000_000);
+  assert.ok(waiting.kind === "listing" && waiting.listings[0].price === 9_000_000);
   await startBot();
   await pressAndWait(`ext:approve:${listing.id}`, /narxi: 9 100 000/);
 
-  assert.equal((await updateExternalPrice(db, KEY, 9_000_000)).kind, "same");
-  const cheaper = await updateExternalPrice(db, KEY, 8_500_000);
-  assert.ok(cheaper.kind === "updated");
-  assert.deepEqual([cheaper.before.price, cheaper.product.price, cheaper.product.oldPrice], [9_100_000, 8_600_000, 9_100_000]);
+  assert.equal((await requestPrice(db, KEY, 9_000_000)).kind, "same");
+  const cheaper = await newPrice(8_500_000);
+  assert.deepEqual([cheaper.price, cheaper.oldPrice], [8_600_000, 9_100_000]);
 
   await markExternalSold(db, KEY);
-  assert.equal((await updateExternalPrice(db, KEY, 8_000_000)).kind, "none");
+  assert.equal((await requestPrice(db, KEY, 8_000_000)).kind, "none");
 });
 
 test("admin narx yozayotganda do'kon narxni o'zgartirsa, e'lon eski narxga qarab joylanmaydi", async () => {
   const listing = await sendNew({ markupMode: "manual", markupAmount: 0 });
   await startBot();
   await pressAndWait(`ext:approve:${listing.id}`, /Yakuniy narxni/);
-  await updateExternalPrice(db, KEY, 9_500_000);
+  await requestPrice(db, KEY, 9_500_000);
   const at = tg.calls.length;
   tg.push(tg.text(ADMIN, "9 mln"));
   await tg.waitFor(ADMIN, /narxni hozirgina o'zgartirdi/, at);
@@ -896,10 +926,9 @@ test("do'kon valyutasiz «350» yuborsa, admin aniqlaydi va keyingi narxlar doll
   await startBot();
   await pressAndWait(`ext:approve:${listing.id}`, /valyutasi noaniq/);
   await sayAndWait("370$", /narxi: 370 \$ ≈ 4 440 000 so'm/);
-  const cheaper = await updateExternalPrice(db, KEY, 330);
-  assert.ok(cheaper.kind === "updated");
-  assert.deepEqual([cheaper.product.priceUsd, cheaper.product.oldPriceUsd, cheaper.product.price], [350, 370, 4_200_000]);
-  assert.equal((await updateExternalPrice(db, KEY, 4_000_000)).kind, "unclear", "so'mga o'tsa, narxga tegilmaydi");
+  const cheaper = await newPrice(330);
+  assert.deepEqual([cheaper.priceUsd, cheaper.oldPriceUsd, cheaper.price], [350, 370, 4_200_000]);
+  await needsAdmin(4_000_000); // so'mga o'tsa, narxga tegilmaydi
   assert.equal((await db.product.findFirstOrThrow()).priceUsd, 350);
 });
 
@@ -908,13 +937,12 @@ test("do'kon dollarda yuborsa, ustama ham dollarda; so'mli telefonga kichik narx
   await startBot();
   await pressAndWait(`ext:approve:${usd.id}`, /kursi hali kiritilmagan/);
   await sayAndWait("12 000", /narxi: 720 \$ ≈ 8 640 000 so'm/);
-  const next = await updateExternalPrice(db, KEY, 690, "USD");
-  assert.ok(next.kind === "updated" && next.product.priceUsd === 710);
+  assert.equal((await newPrice(690, "USD")).priceUsd, 710);
 
   const other = { shopId: 1, externalPhoneId: 78 };
   const uzs = await sendNew({ ...other });
   await pressAndWait(`ext:approve:${uzs.id}`, /narxi: 8 900 000/);
-  assert.equal((await updateExternalPrice(db, other, 700)).kind, "unclear");
+  await needsAdmin(700, other);
   assert.equal((await db.product.findFirstOrThrow({ where: { externalPhoneId: 78 } })).price, 8_900_000);
 });
 
@@ -931,8 +959,8 @@ test("Telegram bilan aloqa uzilsa, xato logga tushadi, lekin bot tokeni ko'rinma
 
 test("do'kon boti valyuta yubora boshlasa: navbatdagi so'mli ustama dollarga qo'shilmaydi, eski «350» uchun qayta so'ralmaydi", async () => {
   await sendNew({ price: 350, markupAmount: 100_000 }); // valyutasiz: eski do'kon boti
-  const changed = await updateExternalPrice(db, KEY, 350, "USD");
-  assert.ok(changed.kind === "pending");
+  const changed = await requestPrice(db, KEY, 350, "USD");
+  assert.ok(changed.kind === "listing");
   const [l] = changed.listings;
   assert.deepEqual([l.price, l.currency, l.markupMode, l.markupAmount], [350, "USD", "manual", 0]);
 
@@ -942,7 +970,7 @@ test("do'kon boti valyuta yubora boshlasa: navbatdagi so'mli ustama dollarga qo'
   const old = await sendNew({ ...other, price: 400 });
   await pressAndWait(`ext:approve:${old.id}`, /valyutasi noaniq/);
   await sayAndWait("5 mln", /narxi: 5 000 000/);
-  assert.equal((await updateExternalPrice(db, other, 400, "USD")).kind, "same");
+  assert.equal((await requestPrice(db, other, 400, "USD")).kind, "same");
 });
 
 test("do'kondan kelgan javoblar kanalda o'z qatorida chiqadi; holat aytilmasa, «Yangi» deyilmaydi", async () => {

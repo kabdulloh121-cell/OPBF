@@ -1,5 +1,5 @@
 // So'rovlar soniga cheklov: har bir kalit (manzil yoki do'kon) uchun bir daqiqada ko'pi bilan `limit` ta.
-// Hisob xotirada turadi: sayt bitta jarayon bo'lib ishlaydi, qayta ishga tushsa noldan boshlanadi.
+// Hisob xotirada turadi: sayt ham, bot ham bittadan jarayon bo'lib ishlaydi, qayta ishga tushsa noldan boshlanadi.
 import { isIPv6 } from "node:net";
 
 const WINDOW_MS = 60_000;
@@ -20,7 +20,7 @@ export function allow(key: string, limit: number, now = Date.now()) {
 
 const LOCAL = /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd]|fe80:)/i;
 
-// Tashqaridan kelgan odamning manzili. null = manzil noma'lum yoki shu serverning o'zi (do'kon botlari, asosiy bot, nginx
+// Tashqaridan kelgan odamning manzili. null = manzil noma'lum yoki shu serverning o'zi (asosiy bot, nginx
 // manzilni uzatmasa — hamma xaridor): bunda cheklab bo'lmaydi, aks holda bitta hisobga hamma tushib, sayt yopilib qoladi.
 export function visitorAddress(headers: Headers): string | null {
   // Oxirgisini nginx yozadi, oldingilarini so'rov yuborgan odamning o'zi yozgan bo'lishi mumkin

@@ -24,11 +24,11 @@ export function buildNewBotPrompt({
    BOT_TOKEN=${token}
    ADMIN_IDS=${adminId}
    SHOP_ID=${shopId}
-   SUKUNA_API_URL=http://127.0.0.1:3221
+   SUKUNA_API_URL=http://127.0.0.1:3222
    EXTERNAL_API_SECRET=<"openssl rand -hex 32" bilan yangi kalit yarat. AYNAN SHU qiymatni /root/vps/claudeweb/sukuna/.env fayliga EXTERNAL_API_SECRET_${shopId}= qatori qilib ham yoz. Kalitni javobingda ko'rsatma>
 4. npm22 ci bilan o'rnat (better-sqlite3 qurilishida xato chiqsa, /tmp/node22-shim trikidan foydalan — "workspace/telefon savdo botlar/CLAUDE.md"da yozilgan).
 5. node22 --test test/*.test.js bilan tekshir — hammasi o'tishi kerak.
 6. pm2 start ecosystem.config.js bilan ishga tushir, pm2 save qil.
-7. "/root/vps/claudeweb/sukuna/src/lib/external-shops.ts" dagi EXTERNAL_SHOPS ro'yxatiga qo'sh: ${shopId}: "${folder}" (shundan keyin sukuna-site/sukuna-bot qayta build+restart qilinsa, "🏪 Botlar" ro'yxatida to'g'ri nom chiqadi).
+7. "/root/vps/claudeweb/sukuna/src/lib/external-shops.ts" dagi EXTERNAL_SHOPS ro'yxatiga qo'sh: ${shopId}: "${folder}" (shundan keyin sukuna-site qayta build qilinib, sukuna-site va sukuna-bot --update-env bilan restart qilinsa, "🏪 Botlar" ro'yxatida to'g'ri nom chiqadi).
 8. "workspace/telefon savdo botlar/CLAUDE.md"dagi jadval, "scripts/sync-src.sh" TARGETS va "scripts/status.sh" BOTS ro'yxatlariga, va asosiy "/root/vps/claudeweb/CLAUDE.md" botlar jadvaliga ham shu yangi botni qo'sh.`;
 }

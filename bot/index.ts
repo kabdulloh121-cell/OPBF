@@ -23,10 +23,13 @@ import { recordSale } from "../src/lib/sales";
 import type { ListingDetails, Platform } from "../src/lib/listing-details";
 import { DraftStore, type Draft, type Restored } from "./drafts";
 import { fieldsFor, optionsFor, withUnit, type Field } from "./listing-fields";
+import { ShopNotices } from "./shop-notices";
+import { startShopServer, type SoldProduct } from "./shop-server";
 import { offerButtons, SELL_BUTTON, SellOffers, sendOffer } from "./sell-offers";
 import { guessBrand, imageIdFromUrl, parseUsername } from "../src/lib/text";
 import { pendingListingText, pendingListingButtons, finalPrice, shopMoney } from "../src/lib/external-listing-view";
 import { lockExternalPhone, onSale, unclearPrice } from "../src/lib/external-listings";
+import { approveBatch, closeSoldPrices, reviewPrice, type PriceReview } from "../src/lib/external-prices";
 import { EXTERNAL_SHOPS, shopName } from "../src/lib/external-shops";
 import { buildNewBotPrompt } from "../src/lib/new-bot-prompt";
 
@@ -57,6 +60,9 @@ const SITE_INTERNAL_URL = (process.env.SITE_INTERNAL_URL || MINIAPP_URL).replace
 const REVALIDATE_SECRET = process.env.REVALIDATE_SECRET ?? "";
 // Faqat sinov uchun: soxta Telegram serveri manzili
 const API_ROOT = (process.env.TELEGRAM_API_ROOT || "https://api.telegram.org").replace(/\/+$/, "");
+
+// Do'kon botlari shu portga yuboradi (faqat server ichidan ochiladi)
+const SHOP_API_PORT = Number(process.env.SHOP_API_PORT) || 3222;
 
 const MAX_PHOTOS = 5;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -127,13 +133,15 @@ async function activeChannel() {
 
 const drafts = new DraftStore(db);
 const offers = new SellOffers(db, bot.api, SUPERADMIN_IDS);
+const notices = new ShopNotices(db, bot.api, SUPERADMIN_IDS);
 
 // Matn kutilayotgan boshqa so'rovlar (aloqa username, joylangan telefon narxi va tavsifi,
 // yoki "telefon savdo botlari" oilasidan kelgan e'lonni qo'lda narx bilan tasdiqlash)
 type PriceTarget =
   | { kind: "draft"; field: "price" | "cost" }
   | { kind: "productPrice"; productId: string }
-  | { kind: "externalPrice"; listingId: string; shop: Money }; // shop: admin ko'rgan do'kon narxi
+  | { kind: "externalPrice"; listingId: string; shop: Money } // shop: admin ko'rgan do'kon narxi
+  | { kind: "priceChange"; changeId: string; tag: string }; // tag: admin ko'rgan narxlar (src/lib/external-prices.ts)
 type PostLine = "shop" | "phone" | "delivery";
 type PromptBody =
   | { kind: "contactUsername"; back?: "post" } // back: «Post sozlamalari»dan kelgan
@@ -586,14 +594,77 @@ async function finishApproval(ctx: MyContext, listing: ExternalListing, money: M
   );
 }
 
+// ---------- Do'konlar o'zgartirgan narxlar va sotilgan telefonlar ----------
+
+const reviewer = (ctx: MyContext) => ({ id: ctx.from!.id, name: ctx.from!.first_name });
+
+// Narxi tasdiqlangan telefonlar: Mini App darhol, kanaldagi e'lonlar navbat bilan yangilanadi
+async function showNewPrices(productIds: string[]) {
+  await refreshApp();
+  for (const id of productIds) {
+    notices.add(async () => {
+      const p = await db.product.findUnique({ where: { id }, include: { seller: true } });
+      if (p) await updateChannelPost(p, p.stock === 0);
+    });
+  }
+}
+
+const PRICE_GONE = "Bu narx allaqachon ko'rib chiqilgan yoki telefon sotilgan";
+const PRICE_CHANGED = "Narx hozirgina o'zgardi. Yangisini ko'rib, qayta tanlang";
+
+// Admin yozgan narxdan keyingi javob (tugma bosilganda javob tugmaning o'zida chiqadi)
+async function finishPriceReview(ctx: MyContext, r: PriceReview) {
+  if (r.batchId) await notices.prices(r.batchId);
+  if (!("productId" in r)) return ctx.reply(`${r.kind === "gone" ? PRICE_GONE : PRICE_CHANGED}.`);
+  await showNewPrices([r.productId]);
+  const p = await db.product.findUnique({ where: { id: r.productId } });
+  return ctx.reply(p ? `✅ <b>${escapeHtml(p.name)}</b>: saytdagi yangi narx ${priceText(p)}.` : "✅ Narx yangilandi.", { parse_mode: "HTML" });
+}
+
+// Telefon sotilgan yoki o'chirilgan bo'lsa (do'konda, shu botda yoki admin panelda), kutayotgan narx so'rovi yopiladi
+async function closePrices() {
+  for (const batchId of await closeSoldPrices(db)) await notices.prices(batchId);
+}
+
+async function shopSold(products: SoldProduct[]) {
+  await refreshApp();
+  let channel: keyof typeof CHANNEL_NOTES = "none";
+  for (const p of products) {
+    const r = await updateChannelPost(p, true);
+    if (r !== "none") channel = r;
+  }
+  await closePrices();
+  const p = products[0];
+  const where = { ok: "Saytda «Sotilgan», kanalda «SOTILDI» bo'ldi.", failed: "Saytda «Sotilgan» bo'ldi. ⚠️ Kanal e'lonini tahrirlab bo'lmadi.", none: "Saytda «Sotilgan» bo'ldi." };
+  notices.tell(`🤝 <b>${escapeHtml(p.seller.name || shopName(p.externalShopId ?? 0))}</b> sotdi: <b>${escapeHtml(p.name)}</b> (saytdagi narxi ${priceText(p)}).\n${where[channel]}`);
+}
+
+async function shopRemoved(products: Product[], shop: string) {
+  await refreshApp();
+  const ids = products.flatMap((p) => p.telegramMessageIds);
+  const channel = ids.length ? await getChannel(db) : null;
+  let note = "Saytdan o'chirildi.";
+  if (channel) {
+    note = await bot.api.deleteMessages(channel.id, ids).then(
+      () => "Saytdan va kanaldan o'chirildi.",
+      () => "Saytdan o'chirildi. ⚠️ Kanaldagi e'lonni o'chirib bo'lmadi, qo'lda o'chiring.",
+    );
+  }
+  await closePrices();
+  notices.tell(`🗑 <b>${escapeHtml(shop)}</b> sotuvdan oldi: <b>${escapeHtml(products[0].name)}</b> (saytdagi narxi ${priceText(products[0])}).\n${note}`);
+}
+
 async function showPendingExternalList(ctx: MyContext) {
-  const [items, sellers] = await Promise.all([
+  await closePrices();
+  const [items, sellers, prices] = await Promise.all([
     db.externalListing.findMany({ where: { status: "pending" }, orderBy: { createdAt: "asc" }, take: 20 }),
     offers.waiting(),
+    db.externalPriceBatch.findMany({ where: { changes: { some: { status: "pending" } } }, orderBy: { createdAt: "asc" }, take: 20, select: { id: true } }),
   ]);
   if (sellers.length) await ctx.reply(`💵 Odamlar taklif qilgan telefonlar: ${sellers.length} ta`);
   for (const o of sellers) await sendOffer(bot.api, ctx.from!.id, o);
-  if (!items.length) return sellers.length ? undefined : ctx.reply("📨 Hozircha kutilayotgan e'lon yo'q.");
+  for (const b of prices) await notices.prices(b.id, ctx.from!.id);
+  if (!items.length) return sellers.length || prices.length ? undefined : ctx.reply("📨 Hozircha kutilayotgan e'lon yo'q.");
   await ctx.reply(`📨 Kutilayotgan e'lonlar: ${items.length} ta`);
   for (const listing of items) {
     const images = await db.image.findMany({ where: { id: { in: listing.imageIds } } });
@@ -1118,6 +1189,7 @@ async function applyPrice(ctx: MyContext, target: PriceTarget, money: Money) {
     if (!(await loadProduct(ctx, target.productId))) return ctx.reply("Bu telefon topilmadi yoki sizga tegishli emas.");
     return updateProduct(ctx, target.productId, { money });
   }
+  if (target.kind === "priceChange") return finishPriceReview(ctx, await reviewPrice(db, target.changeId, target.tag, reviewer(ctx), money));
   const listing = await db.externalListing.findUnique({ where: { id: target.listingId } });
   if (!listing || listing.status !== "pending") return ctx.reply("Bu e'lon endi mavjud emas yoki allaqachon ko'rib chiqilgan.");
   return finishApproval(ctx, { ...listing, price: target.shop.value, currency: target.shop.currency }, money);
@@ -1303,15 +1375,17 @@ bot.callbackQuery(/^shop:info:(\d+)$/, async (ctx) => {
   if (!isStaff(ctx.actor)) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
   await ctx.answerCallbackQuery();
   const id = Number(ctx.match[1]);
-  const [active, pending] = await Promise.all([
-    db.product.count({ where: { externalShopId: id, active: true } }),
+  const [active, pending, prices] = await Promise.all([
+    db.product.count({ where: { externalShopId: id, active: true, stock: { gt: 0 } } }),
     db.externalListing.count({ where: { shopId: id, status: "pending" } }),
+    db.externalPriceChange.count({ where: { status: "pending", batch: { shopId: id } } }),
   ]);
   const text = [
     `🏪 <b>${escapeHtml(shopName(id))}</b> (ID: ${id})`,
     "",
     `📦 Hozir sotuvda: ${active} ta`,
-    `📨 Kutilayotgan (tasdiqlanmagan): ${pending} ta`,
+    `📨 Tasdiq kutayotgan e'lonlar: ${pending} ta`,
+    `💰 Tasdiq kutayotgan narxlar: ${prices} ta`,
   ].join("\n");
   const kb = new InlineKeyboard().text("⬅️ Orqaga", "shop:list");
   await ctx.editMessageText(text, { parse_mode: "HTML", reply_markup: kb }).catch(() => ctx.reply(text, { parse_mode: "HTML", reply_markup: kb }));
@@ -1560,6 +1634,7 @@ bot.on("message:text", async (ctx) => {
     prompts.delete(uid);
     return updateProduct(ctx, p.id, { description: text });
   }
+  if (prompt?.kind === "priceChange") return takePrice(ctx, { kind: prompt.kind, changeId: prompt.changeId, tag: prompt.tag }, text);
   if (prompt && "listingId" in prompt) {
     const listing = await db.externalListing.findUnique({ where: { id: prompt.listingId } });
     if (!listing || listing.status !== "pending") {
@@ -1690,6 +1765,7 @@ bot.callbackQuery(/^(sold|back):(.+)$/, async (ctx) => {
         ? "✅ Mini App'da yangilandi. ⚠️ Kanal e'lonini tahrirlab bo'lmadi."
         : "✅ Mini App'da yangilandi.";
   await editCard(ctx, p, note);
+  if (sold) await closePrices();
 });
 
 // "Telefon savdo botlari" oilasidan API orqali kelgan navbatdagi e'lonni tasdiqlash/rad etish.
@@ -1735,6 +1811,35 @@ bot.callbackQuery(/^ext:(approve|reject):(.+)$/, async (ctx) => {
   }
   await ctx.answerCallbackQuery({ text: "Joylanmoqda…" });
   await finishApproval(ctx, listing, money);
+});
+
+// Do'kon o'zgartirgan narx: bittasini tasdiqlash, boshqa narx yozish, rad etish
+bot.callbackQuery(/^xp:(ok|no|ed):([^:]+):(\w+)$/, async (ctx) => {
+  const [, action, id, tag] = ctx.match;
+  if (action === "ed") {
+    const change = await db.externalPriceChange.findUnique({ where: { id } });
+    if (change?.status !== "pending") return ctx.answerCallbackQuery({ text: PRICE_GONE, show_alert: true });
+    await ctx.answerCallbackQuery();
+    setPrompt(ctx.from.id, { kind: "priceChange", changeId: id, tag });
+    return ctx.reply(`💰 <b>${escapeHtml(change.name)}</b>: saytda chiqadigan yakuniy narxni yozing (masalan <i>12,5 mln</i> yoki <i>350$</i>).`, {
+      parse_mode: "HTML",
+      reply_markup: cancelPrompt(),
+    });
+  }
+  const r = await reviewPrice(db, id, tag, reviewer(ctx), action === "ok" ? "approve" : "reject");
+  const text = { approved: "Saytda narx yangilandi", rejected: "Rad etildi, eski narx qoldi", gone: PRICE_GONE, changed: PRICE_CHANGED }[r.kind];
+  await ctx.answerCallbackQuery({ text, show_alert: r.kind === "gone" || r.kind === "changed" });
+  if (r.batchId) await notices.prices(r.batchId);
+  if (r.kind === "approved") await showNewPrices([r.productId]);
+});
+
+bot.callbackQuery(/^xp:all:([^:]+):(\w+)$/, async (ctx) => {
+  const batchId = ctx.match[1];
+  const r = await approveBatch(db, batchId, ctx.match[2], reviewer(ctx));
+  const text = r.kind === "approved" ? `${r.productIds.length} ta telefon narxi yangilandi` : r.kind === "gone" ? PRICE_GONE : PRICE_CHANGED;
+  await ctx.answerCallbackQuery({ text, show_alert: r.kind !== "approved" });
+  await notices.prices(batchId);
+  if (r.kind === "approved") await showNewPrices(r.productIds);
 });
 
 // Odamlar taklif qilgan telefon («Telefonimni sotaman»)
@@ -1827,6 +1932,7 @@ bot.callbackQuery(/^delok:(.+)$/, async (ctx) => {
   }
   await ctx.answerCallbackQuery({ text: "O'chirildi" });
   await ctx.editMessageText(`🗑 ${escapeHtml(p.name)} o'chirildi.${note}`, { parse_mode: "HTML" }).catch(() => {});
+  await closePrices();
 });
 
 bot.on("callback_query:data", (ctx) => ctx.answerCallbackQuery({ text: "Bu tugma eskirgan" }));
@@ -1898,21 +2004,36 @@ async function main() {
 
   await bot.api.deleteWebhook();
   const runner = run(bot, { runner: { fetch: { allowed_updates: ["message", "callback_query"] } } });
-  handleStop(runner);
+  const shops = startShopServer(SHOP_API_PORT, { db, notices, onSold: shopSold, onRemoved: shopRemoved });
+  handleStop(runner, shops);
   console.log(`Bot ishga tushdi: @${botUsername}. Superadminlar: ${[...SUPERADMIN_IDS].join(", ")}`);
   void syncChannelRate();
   setInterval(() => void syncChannelRate(), RATE_CHECK_MS);
+  void checkShopWork();
+  setInterval(() => void checkShopWork(), RATE_CHECK_MS);
   await runner.task();
 }
 
-function handleStop(runner: RunnerHandle) {
+// Adminga yetmay qolgan so'rovlarni yuboradi, sotilgan telefonning narx so'rovini yopadi (telefon admin panelda sotilgan bo'lishi mumkin)
+async function checkShopWork() {
+  try {
+    await notices.catchUp();
+    await closePrices();
+  } catch (e) {
+    console.error("[do'kon] kutayotgan so'rovlarni tekshirib bo'lmadi:", e instanceof Error ? e.message : e);
+  }
+}
+
+function handleStop(runner: RunnerHandle, shops: ReturnType<typeof startShopServer>) {
   let stopping = false;
   const stop = async () => {
     if (stopping) return; // npm va pm2 signalni bir necha marta yuborishi mumkin
     stopping = true;
-    await runner.stop();
     const deadline = Date.now() + STOP_WAIT_MS;
+    const shopWork = shops.stop().then(() => notices.idle());
+    await runner.stop();
     while (runner.size() > 0 && Date.now() < deadline) await sleep(100);
+    await Promise.race([shopWork, sleep(Math.max(0, deadline - Date.now()))]);
     await drafts.flush();
     await db.$disconnect();
     process.exit(0);
