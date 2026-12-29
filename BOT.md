@@ -41,7 +41,8 @@ Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: «Tezkor»
 - Kursni admin o'zi kiritadi: `/kurs`, ⚙️ Boshqaruv → «Dollar kursi» yoki Mini App → Admin → Sozlamalar. Kurs kiritilmaguncha dollarda narx qo'yib bo'lmaydi (bot shu joyda kursni so'raydi).
 - Xaridor ikkala narxni ko'radi: `350 $ ≈ 4 235 000 so'm` (1 000 so'mgacha yaxlitlanadi). Filtr, tartiblash va bo'lib to'lash hisobi so'mdagi narx bo'yicha ishlaydi.
 - Kurs o'zgarsa, dollarli telefonlarning so'mdagi narxi darhol, kanaldagi e'lonlari birin-ketin (har biri 3 soniya) yangilanadi. So'mda narxlangan telefonlar o'zgarmaydi. Kurs o'zgarishi «Chegirma» chiqarmaydi: chegirma dollardagi narx tushganda chiqadi.
-- Do'kon-botlar `/api/external/listings` va `/api/external/price` ga ixtiyoriy `currency: "USD"` yuborishi mumkin (unda ustama ham dollarda). Yozilmasa, so'm deb olinadi; 100 000 dan kichik bo'lsa, narxni admin aniqlaydi.
+- Do'kon-botlar `/api/external/listings` va `/api/external/price` ga narx valyutasini yuboradi (`currency: "USD"` bo'lsa, ustama ham dollarda). Yozilmasa, so'm deb olinadi; 100 000 dan kichik bo'lsa, narxni admin aniqlaydi.
+- Navbatdagi e'lonning valyutasi almashsa, avtomatik ustama bekor bo'ladi: yakuniy narxni admin yozadi.
 
 ## Bir vaqtda ishlash va qayta ishga tushish
 

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { revalidateTag } from "next/cache";
 import { db } from "@/lib/db";
 import { getChannel } from "@/lib/channel-config";
-import { validExternalSecret } from "@/lib/external-auth";
+import { externalDenied, validExternalSecret } from "@/lib/external-auth";
 import { markExternalSold } from "@/lib/external-listings";
 import { channelPost, miniAppLink } from "@/lib/channel-post";
 import { getFooter } from "@/lib/contact";
@@ -31,10 +31,9 @@ function productLink(slug: string) {
 }
 
 export async function POST(req: Request) {
+  const denied = externalDenied(req, "other");
+  if (denied) return denied;
   const secret = req.headers.get("x-external-secret");
-  if (!validExternalSecret(secret)) {
-    return Response.json({ error: "Ruxsat yo'q" }, { status: 403 });
-  }
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return Response.json({ error: "Ma'lumot noto'g'ri", details: parsed.error.flatten() }, { status: 400 });

@@ -923,3 +923,19 @@ test("Telegram bilan aloqa uzilsa, xato logga tushadi, lekin bot tokeni ko'rinma
   assert.match(log, /bot<TOKEN YASHIRILDI>\/sendMessage/);
   assert.doesNotMatch(log, /1:SINOV/);
 });
+
+test("do'kon boti valyuta yubora boshlasa: navbatdagi so'mli ustama dollarga qo'shilmaydi, eski «350» uchun qayta so'ralmaydi", async () => {
+  await sendNew({ price: 350, markupAmount: 100_000 }); // valyutasiz: eski do'kon boti
+  const changed = await updateExternalPrice(db, KEY, 350, "USD");
+  assert.ok(changed.kind === "pending");
+  const [l] = changed.listings;
+  assert.deepEqual([l.price, l.currency, l.markupMode, l.markupAmount], [350, "USD", "manual", 0]);
+
+  await setUsdRate(db, 12_000);
+  await startBot();
+  const other = { shopId: 1, externalPhoneId: 79 };
+  const old = await sendNew({ ...other, price: 400 });
+  await pressAndWait(`ext:approve:${old.id}`, /valyutasi noaniq/);
+  await sayAndWait("5 mln", /narxi: 5 000 000/);
+  assert.equal((await updateExternalPrice(db, other, 400, "USD")).kind, "same");
+});

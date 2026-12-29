@@ -11,5 +11,18 @@ Kerak: Node.js 20+, PostgreSQL (yoki Neon/Supabase), nginx, pm2, git. Subdomen A
 7. **BotFather**: `/mybots` → bot → Bot Settings → Configure Mini App (yoki Menu Button) → `MINIAPP_URL`.
 8. **Tekshirish** (haqiqiy Telegram'da): bot `/start`, Mini App ochilishi, Admin tabi (faqat superadmin), sotuvchi havolasi, telefon qo'shish, kanalga e'lon, «Sotuvchiga yozish».
 
+## Nazorat: to'xtab qolsa Telegram'ga xabar
+
+`deploy/nazorat.mjs` har daqiqada saytni (bazasi bilan), asosiy botni va PM2'dagi hamma do'kon botini tekshiradi. Ikki daqiqa ishlamasa, bitta xabar yuboradi, tiklansa yana bitta. Yangi do'kon boti o'zi ro'yxatga kiradi. Butun server yoki uning interneti o'chsa, xabar kelmaydi.
+
+- Hozirgi holat: `node deploy/nazorat.mjs --holat`. Sinov xabari: `node deploy/nazorat.mjs --sinov`.
+- Cron qatori fayl boshida yozilgan (`NAZORAT_CHAT_ID`: xabar boradigan Telegram ID, `PM2_HOME`: PM2 papkasi).
+
+## Cheklovlar
+
+- Do'kon botlaridan faqat JPEG, PNG va WebP rasm olinadi, turi faylning o'zidan aniqlanadi (`src/lib/image-type.ts`).
+- Bitta manzildan bir daqiqada 3000 ta so'rov, shundan 600 tasi qidiruv (`src/proxy.ts`). Bitta do'kon kalitidan 60 ta e'lon va 200 ta boshqa so'rov (`src/lib/external-auth.ts`). Oshsa, 429 qaytadi.
+- Manzil nginx yozadigan `X-Forwarded-For` dan olinadi. nginx uni yozmasa, xaridorlar cheklanmaydi.
+
 Yangilash: `git pull && npm install && ./deploy/backup.sh && npm run build && pm2 restart all`.
 Loglar: `pm2 logs phone-bot`. Bir token bilan faqat bitta bot jarayoni bo'lsin.

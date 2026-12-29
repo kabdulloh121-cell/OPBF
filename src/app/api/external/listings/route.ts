@@ -2,10 +2,11 @@ import { after } from "next/server";
 import { z } from "zod";
 import type { ExternalListing } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
-import { validExternalSecret } from "@/lib/external-auth";
+import { externalDenied, validExternalSecret } from "@/lib/external-auth";
 import { guessBrand } from "@/lib/text";
 import { shopName } from "@/lib/external-shops";
-import { acceptListing } from "@/lib/external-listings";
+import { acceptListing, type NewImage } from "@/lib/external-listings";
+import { imageType } from "@/lib/image-type";
 import { syncExternalPrice } from "@/lib/external-price";
 import { closeAdminMessages } from "@/lib/external-pending";
 import { MAX_PRICE, MAX_USD } from "@/lib/money";
@@ -19,7 +20,7 @@ import { editTelegramMessage, sendTelegramMessage, sendTelegramPhoto, sendTelegr
 // Bir telefon qayta yuborilsa, ikkinchi e'lon ochilmaydi (qoidasi: src/lib/external-listings.ts).
 
 const imageSchema = z.object({
-  mimeType: z.string().min(1).max(100),
+  mimeType: z.string().min(1).max(100), // ishonilmaydi: turi faylning o'zidan aniqlanadi
   dataBase64: z.string().min(1),
 });
 
@@ -56,10 +57,9 @@ const bodySchema = listingSchema.refine((b) => b.currency !== "USD" || b.price +
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export async function POST(req: Request) {
+  const denied = externalDenied(req, "listing");
+  if (denied) return denied;
   const secret = req.headers.get("x-external-secret");
-  if (!validExternalSecret(secret)) {
-    return Response.json({ error: "Ruxsat yo'q" }, { status: 403 });
-  }
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return Response.json({ error: "Ma'lumot noto'g'ri", details: parsed.error.flatten() }, { status: 400 });
@@ -68,12 +68,16 @@ export async function POST(req: Request) {
   const body = parsed.data;
 
   const buffers: Buffer[] = [];
+  const images: NewImage[] = [];
   for (const img of body.images) {
     const buf = Buffer.from(img.dataBase64, "base64");
     if (buf.length === 0 || buf.length > MAX_IMAGE_BYTES) {
       return Response.json({ error: "Rasm hajmi noto'g'ri (bo'sh yoki 10 MB dan katta)" }, { status: 400 });
     }
+    const mimeType = imageType(buf);
+    if (!mimeType) return Response.json({ error: "Bu fayl rasm emas (JPEG, PNG yoki WebP kerak)" }, { status: 400 });
     buffers.push(buf);
+    images.push({ mimeType, data: new Uint8Array(buf) });
   }
 
   try {
@@ -100,7 +104,7 @@ export async function POST(req: Request) {
         processor: body.processor ?? null,
         installment: body.installment ?? false,
       },
-      buffers.map((b, i) => ({ mimeType: body.images[i].mimeType, data: new Uint8Array(b) })),
+      images,
     );
     if (result.kind === "pending") return Response.json({ ok: true, id: result.id, note: "bu e'lon allaqachon navbatda" });
     if (result.kind === "onSale") {
