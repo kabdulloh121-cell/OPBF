@@ -243,3 +243,21 @@ model SellOffer {
   @@index([telegramId, status])
   @@index([status, sentAt])
 }
+
+// Mijoz anketasi (bot/customer-forms.ts). Bir odamda bitta: qayta to'ldirsa, yangilanadi
+model CustomerForm {
+  telegramId       BigInt    @id
+  name             String    @default("")
+  username         String?
+  phone            String?
+  district         String?
+  wanted           String? // qanday telefon qidiryapti
+  budget           String?
+  sentAt           DateTime? // null: hali yuborilmagan
+  draft            Json? // to'ldirilayotgan javoblar; yuborilguncha avvalgi anketa o'zgarmaydi
+  notifiedAt       DateTime? // adminlarga oxirgi yangi xabar
+  notifiedMessages Json      @default("[]")
+  updatedAt        DateTime  @updatedAt
+
+  @@index([sentAt])
+}

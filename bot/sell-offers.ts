@@ -6,6 +6,7 @@ import { escapeHtml } from "../src/lib/channel-post";
 import { formatMoney, moneyChoices, parseMoney, type Currency, type Money } from "../src/lib/money";
 import { formatPrice } from "../src/lib/format";
 import { STORAGE } from "./listing-fields";
+import { readPhone } from "./read-phone";
 
 const MAX_PHOTOS = 5;
 const MAX_WAITING = 3; // bir odamning javob kutayotgan takliflari
@@ -194,7 +195,7 @@ export class SellOffers {
     if (text && /^(\/bekor|\/cancel|❌ Bekor qilish)$/.test(text)) return this.cancel(ctx);
     if (text?.startsWith("/")) return this.ask(ctx, o); // boshqa buyruq javob deb olinmasin
     if (ctx.message!.photo) return this.photo(ctx, o);
-    if (o.step === "phone") return this.phone(ctx, o, text);
+    if (o.step === "phone") return this.phone(ctx, o);
     if (o.step === "photos") {
       if (ctx.message!.document) return void (await ctx.reply("Rasmni fayl emas, oddiy rasm qilib yuboring."));
       if (!o.photos.length || !text) return void (await ctx.reply("Avval telefon rasmini yuboring 📷"));
@@ -249,14 +250,11 @@ export class SellOffers {
     });
   }
 
-  private async phone(ctx: Context, o: SellOffer, text?: string) {
-    const contact = ctx.message!.contact;
-    // Boshqa odamning kontakti yuborilsa, qabul qilinmaydi
-    const raw = contact ? (contact.user_id === ctx.from!.id ? contact.phone_number : "") : (text ?? "");
-    const digits = raw.replace(/[\s()+-]/g, "");
-    if (!/^\d{9,15}$/.test(digits)) return void (await ctx.reply("Raqamni tushunmadim. Masalan: +998 90 123 45 67"));
+  private async phone(ctx: Context, o: SellOffer) {
+    const phone = readPhone(ctx);
+    if (!phone) return void (await ctx.reply("Raqamni tushunmadim. Masalan: +998 90 123 45 67"));
     await ctx.reply("✅ Raqam qabul qilindi.", { reply_markup: { remove_keyboard: true } });
-    return this.next(ctx, o, { phone: `+${digits.length === 9 ? "998" : ""}${digits}`, step: "confirm" });
+    return this.next(ctx, o, { phone, step: "confirm" });
   }
 
   private async send(ctx: Context, o: SellOffer) {

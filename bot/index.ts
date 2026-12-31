@@ -25,6 +25,7 @@ import { DraftStore, type Draft, type Restored } from "./drafts";
 import { fieldsFor, optionsFor, withUnit, type Field } from "./listing-fields";
 import { ShopNotices } from "./shop-notices";
 import { startShopServer, type SoldProduct } from "./shop-server";
+import { CustomerForms, FORM_BUTTON } from "./customer-forms";
 import { offerButtons, SELL_BUTTON, SellOffers, sendOffer } from "./sell-offers";
 import { guessBrand, imageIdFromUrl, parseUsername } from "../src/lib/text";
 import { pendingListingText, pendingListingButtons, finalPrice, shopMoney } from "../src/lib/external-listing-view";
@@ -133,6 +134,7 @@ async function activeChannel() {
 
 const drafts = new DraftStore(db);
 const offers = new SellOffers(db, bot.api, SUPERADMIN_IDS);
+const forms = new CustomerForms(db, bot.api, SUPERADMIN_IDS);
 const notices = new ShopNotices(db, bot.api, SUPERADMIN_IDS);
 
 // Matn kutilayotgan boshqa so'rovlar (aloqa username, joylangan telefon narxi va tavsifi,
@@ -188,6 +190,7 @@ const MENU = {
   // Faqat asosiy botning o'z e'lonlari (externalShopId yo'q) bo'yicha: 13 ta do'kon-botning
   // o'z hisobotiga kirgan sotuvlar bu yerga kirmaydi.
   report: "📊 Hisobot",
+  forms: "📝 Anketalar",
   app: "🛍 Mini App",
   help: "ℹ️ Yordam",
   // "Telefon savdo botlari" oilasidagi mustaqil do'kon-botlardan API orqali kelgan,
@@ -206,7 +209,7 @@ function menuFor(a: Actor) {
   if (!isStaff(a)) return undefined;
   const kb = new Keyboard();
   kb.text(MENU.add).text(MENU.list).row().text(MENU.admin).text(MENU.help).row().text(MENU.channel).text(MENU.contact);
-  kb.row().text(MENU.report);
+  kb.row().text(MENU.report).text(MENU.forms);
   kb.row().text(MENU.pending);
   kb.row().text(MENU.bots);
   // Panel tugmasidan to'g'ridan-to'g'ri ochilsa, Telegram kimligini bermaydi va Admin bo'limi chiqmaydi.
@@ -1347,7 +1350,7 @@ bot.use(async (ctx, next) => {
 
 function helpFor(a: Actor) {
   if (a.kind === "buyer") {
-    return "Salom! Bu telefonlar bozori. Telefonlarni ko'rish va sotuvchiga yozish uchun pastdagi tugmani bosing.\n\nTelefoningizni sotmoqchi bo'lsangiz, «Telefonimni sotaman»ni bosing.";
+    return "Salom! Bu telefonlar bozori. Telefonlarni ko'rish va sotuvchiga yozish uchun pastdagi tugmani bosing.\n\nTelefoningizni sotmoqchi bo'lsangiz, «Telefonimni sotaman»ni bosing.\n\nQanday telefon qidirayotganingizni bizga aytmoqchi bo'lsangiz, «Anketa to'ldirish»ni bosing.";
   }
   return [
     "Salom! Telefonlarni shu yerdan boshqarasiz.",
@@ -1359,6 +1362,7 @@ function helpFor(a: Actor) {
     "💵 /kurs: dollar kursini o'zgartirish",
     "✉️ <b>Aloqa</b>: xaridorlar yozadigan username'ni o'zgartirish",
     "📊 <b>Hisobot</b>: sotuvlar, tushum va foyda (faqat shu botning o'z e'lonlari)",
+    "📝 <b>Anketalar</b>: mijozlar qoldirgan ism, raqam, tuman va qidirayotgan telefoni",
     "🔎 Telefon nomini yozsangiz, qidirib beraman",
     "🛍 <b>Mini App</b>: xaridorlar ko'radigan ro'yxat va Admin bo'limi",
     "❌ <b>Bekor qilish</b> yoki /bekor: joriy ishni bekor qilish",
@@ -1371,10 +1375,10 @@ async function sendStart(ctx: MyContext) {
   const a = ctx.actor;
   if (a.kind === "buyer") {
     // Pastki panelda emas, xabar matni ostida (inline) tugma: Mini App shu yerdan ham to'g'ridan-to'g'ri ochiladi
-    await offers.drop(a.id);
+    await Promise.all([offers.drop(a.id), forms.drop(a.id)]);
     const kb = new InlineKeyboard();
     if (miniAppHttps) kb.webApp("🛍 Telefonlarni ko'rish", miniAppHttps).row();
-    kb.add(SELL_BUTTON);
+    kb.add(SELL_BUTTON).row().add(FORM_BUTTON);
     return ctx.reply(helpFor(a), { reply_markup: kb });
   }
   return ctx.reply(helpFor(a), { parse_mode: "HTML", reply_markup: menuFor(a) });
@@ -1394,10 +1398,13 @@ bot.use(async (ctx, next) => {
   await next();
 });
 
-// Xaridor uchun faqat ikki ish bor: telefonini taklif qilish va Mini App tugmasi
+// Xaridor uchun uchta ish bor: telefonini taklif qilish, anketa va Mini App tugmasi
 bot.use(async (ctx, next) => {
   if (isStaff(ctx.actor)) return next();
-  if (await offers.handle(ctx)) return;
+  // Bir vaqtda bitta suhbat: ikkinchisi boshlansa, birinchisining chala javoblari o'chadi
+  if (ctx.callbackQuery?.data === SELL_BUTTON.callback_data) await forms.drop(ctx.from!.id);
+  if (/^form:(start|new)$/.test(ctx.callbackQuery?.data ?? "")) await offers.drop(ctx.from!.id);
+  if ((await forms.handle(ctx)) || (await offers.handle(ctx))) return;
   if (ctx.callbackQuery) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
   return sendStart(ctx);
 });
@@ -1457,6 +1464,12 @@ bot.hears(MENU.channel, (ctx) => (ctx.actor.kind === "super" ? showChannelPanel(
 bot.on("message:chat_shared", (ctx) => (ctx.actor.kind === "super" ? tryConnectChannel(ctx, ctx.message.chat_shared.chat_id) : undefined));
 bot.hears(MENU.contact, (ctx) => (ctx.actor.kind === "super" ? showContactPanel(ctx) : undefined));
 bot.hears(MENU.report, (ctx) => (ctx.actor.kind === "super" ? showReport(ctx, "today") : undefined));
+bot.hears(MENU.forms, (ctx) => (ctx.actor.kind === "super" ? forms.list(ctx) : undefined));
+bot.callbackQuery(/^forms:(\d+)$/, async (ctx) => {
+  if (!isStaff(ctx.actor)) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
+  await ctx.answerCallbackQuery();
+  await forms.list(ctx, Number(ctx.match[1]), true);
+});
 bot.hears(MENU.pending, (ctx) => (ctx.actor.kind === "super" ? showPendingExternalList(ctx) : undefined));
 bot.hears(MENU.bots, (ctx) => (ctx.actor.kind === "super" ? showBotsMenu(ctx) : undefined));
 
@@ -2121,6 +2134,7 @@ async function main() {
   if (!REVALIDATE_SECRET) console.warn("Ogohlantirish: REVALIDATE_SECRET yo'q, yangi telefon Mini App'da 1 soatgacha kechikishi mumkin.");
 
   await offers.cleanup();
+  await forms.cleanup();
   // Xabarlarni qabul qilishdan oldin tiklaymiz: aks holda birinchi javob e'lonsiz qabul qilinadi
   const restored = await drafts.load(SUPERADMIN_IDS);
   for (const r of restored) {

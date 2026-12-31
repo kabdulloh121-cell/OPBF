@@ -7,7 +7,7 @@ Tizim ikki qismdan iborat: **Mini App** (xaridorlar ko'radi, saytga hech kim kir
 | Rol | Kim | Nima qila oladi |
 | --- | --- | --- |
 | **Superadmin** | `TELEGRAM_ADMIN_IDS` dagi odam | Telefon qo'shadi, narx/tavsifni o'zgartiradi, sotildi/o'chirish, kanal tugmasi, aloqa username'i |
-| **Xaridor** | Boshqa hamma | Mini App'da ko'radi va «Sotuvchiga yozish» bosadi, botda «Telefonimni sotaman» orqali o'z telefonini taklif qiladi |
+| **Xaridor** | Boshqa hamma | Mini App'da ko'radi va «Sotuvchiga yozish» bosadi, botda «Telefonimni sotaman» orqali o'z telefonini taklif qiladi, xohlasa anketa to'ldiradi |
 
 Sotuvchilar va do'konlar yo'q: hamma telefonni bitta superadmin sotadi. Xaridor «Sotuvchiga yozish» ni bossa, **aloqa username'i**ga yoziladi.
 
@@ -42,6 +42,12 @@ Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: «Tezkor»
 - Xaridor `/start` ostidagi tugmani bosadi: rasm (1–5) → model → xotira → holati → narx (yoki «Narxini siz ayting») → yuborish. Username'i yo'q odamdan telefon raqami so'raladi.
 - Taklif hamma superadminga rasmlari bilan boradi: **Yozish**, **Kerak emas** (egasiga bot javob yozadi), **Sotib oldim, e'longa qo'yish** (rasm, model va xotira tayyor e'lon boshlanadi, tannarx va sotuv narxini admin yozadi). Birinchi bosgan admin hisoblanadi.
 - Javobsiz takliflar «📨 Kutilayotgan e'lonlar»da turadi. Bir odam bir vaqtda 3 ta, bir kunda 5 ta taklif yubora oladi. Superadminda bu tugma chiqmaydi.
+
+## Mijozlar anketasi
+
+- Xaridor `/start` ostidagi «📝 Anketa to'ldirish»ni bosadi: ism → telefon raqami → tuman → qidirayotgan telefoni → puli → yuborish. Anketa ixtiyoriy. Ismdan boshqa savollarni o'tkazib yuborish mumkin, faqat username'i yo'q odam raqamini yozishi shart (aks holda u bilan bog'lanib bo'lmaydi).
+- Bir odamda bitta anketa bo'ladi. U tugmani yana bossa, anketasini ko'radi, qaytadan to'ldiradi yoki o'chiradi.
+- Anketa hamma superadminga xabar bo'lib boradi va «📝 Anketalar»da turadi (yangisi tepada, 5 tadan). Bir kun ichida qayta to'ldirilsa, yangi xabar bormaydi, eskisi yangilanadi. Kod: `bot/customer-forms.ts`, jadval: `CustomerForm`.
 
 ## Do'kon botlari
 
@@ -116,6 +122,8 @@ Tugmalar xabar yozish maydoni ostidagi panelda turadi. E'lon to'ldirilayotganda 
 | 🛍 Mini App | superadmin | Mini App'ni (Admin bo'limi bilan) ochadigan tugma yuboradi |
 | 🛍 Telefonlarni ko'rish | xaridor | Mini App'ni ochadi |
 | 💵 Telefonimni sotaman | xaridor | Telefonini adminlarga taklif qiladi |
+| 📝 Anketa to'ldirish | xaridor | Ismi, raqami, tumani va qidirayotgan telefonini adminlarga qoldiradi |
+| 📝 Anketalar | superadmin | Mijozlar anketalari |
 | `/kurs`, `/kurs 12100` | superadmin | Dollar kursini o'zgartiradi |
 | ℹ️ Yordam, `/help` | superadmin | Qisqa yo'riqnoma |
 | Telefon nomini yozish | superadmin | Shu nom bo'yicha qidiradi |
