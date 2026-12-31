@@ -112,7 +112,7 @@ beforeEach(async () => {
   await db.botDraft.deleteMany();
   await db.member.deleteMany();
   await db.setting.deleteMany();
-  await db.setting.create({ data: { key: "postStyleInChannel", value: "2" } }); // eski postlarni yangilash faqat o'z testida
+  await db.setting.create({ data: { key: "postStyleInChannel", value: "3" } }); // eski postlarni yangilash faqat o'z testida
   tg.fileDelayMs = 0;
   tg.photoDelayMs = 0;
   tg.editDelaysMs = [];
@@ -513,7 +513,7 @@ test("tezkor e'lon: do'kon botlaridagi savollar, kanaldagi ko'rinish va saqlanga
       "#iPhone13Pro",
     ].join("\n"),
   );
-  assert.match(JSON.stringify(post.body.reply_markup), /^\{"inline_keyboard":\[\[\{"text":"🛒 Olaman","url":"[^"]*startapp=p_iphone-13-pro[^"]*"\}\]\]\}$/);
+  assert.match(JSON.stringify(post.body.reply_markup), /^\{"inline_keyboard":\[\[\{"text":"🛒 Olaman","url":"[^"]*sinov_bot\?start=p_[\w-]+"\}\]\]\}$/);
   const p = await db.product.findFirstOrThrow({ include: { cost: true } });
   assert.deepEqual([p.brand, p.condition, p.installment, p.cost?.value, p.cost?.currency], ["Apple", "USED", true, 7_900_000, "UZS"]);
   await say(ADMIN, tg.press(ADMIN, `p:${p.id}`), /Tannarx: 7 900 000 so'm/);
@@ -982,7 +982,7 @@ test("do'kondan kelgan javoblar kanalda o'z qatorida chiqadi; holat aytilmasa, �
   await startBot();
   const at = tg.calls.length;
   await pressAndWait(`ext:approve:${listing.id}`, /Mini App'ga qo'shildi/);
-  const caption = String(tg.calls.slice(at).find((c) => c.method === "sendPhoto" && c.body.caption)?.body.caption ?? buildCaption(await db.product.findFirstOrThrow(), { footer: { shop: null, username: null, phone: null } }));
+  const caption = tg.calls.slice(at).find((c) => c.method === "sendPhoto" && c.body.caption)?.body.caption;
   assert.equal(
     caption,
     [
@@ -997,7 +997,7 @@ test("do'kondan kelgan javoblar kanalda o'z qatorida chiqadi; holat aytilmasa, �
       "📄 IMEI: ✅ Ro'yxatdan o'tgan",
       "",
       "💰 Narxi: <b>8 900 000 so'm</b>",
-      "🚚 Yetkazib berish: Bor",
+      "🚚 Yetkazib berish: O'zbekiston bo'ylab",
       "",
       "#iPhone14Pro",
     ].join("\n"),
@@ -1067,4 +1067,43 @@ test("yetkazib berish: hamma e'londa chiqadi, botda o'zgaradi va o'chadi, telefo
   const post = (delivery?: string) => buildCaption({ name: "iPhone 12", price: 1, condition: "USED", details: { platform: "ios", delivery } }, { footer });
   assert.match(post("Yo'q"), /🚚 Yetkazib berish: Yo'q/);
   assert.match(post(), /🚚 Yetkazib berish: O'zbekiston bo'ylab/);
+});
+
+test("kanaldagi «Olaman» botda telefonni ochadi: admin bilan bog'lanish tugmasi, sotilgani aytiladi", async () => {
+  await addPhone("poco");
+  const image = await db.image.create({ data: { mimeType: "image/jpeg", data: Buffer.from("x") } });
+  await db.product.update({ where: { id: "poco" }, data: { images: [`/api/images/${image.id}`], storage: "256 GB" } });
+  await db.setting.create({ data: { key: "contactUsername", value: "sotuvchi" } });
+  const at = await startBot();
+  const card = await say(BUYER, tg.text(BUYER, "/start p_poco"), /Poco X6/);
+  assert.equal(card.method, "sendPhoto");
+  assert.match(String(card.body.caption), /Narxi/);
+  assert.deepEqual((card.body.reply_markup as { inline_keyboard: unknown }).inline_keyboard, [
+    [{ text: "💬 Admin bilan bog'lanish", url: `https://t.me/sotuvchi?text=${encodeURIComponent("Salom! Poco X6 256 GB haqida so'ramoqchi edim.")}` }],
+    [{ text: "🖼 Hamma rasmlar va batafsil", web_app: { url: "https://sinov.example/phones/poco" } }],
+  ]);
+  // Ikkinchi marta rasm qayta yuklanmaydi
+  assert.match(String((await say(BUYER, tg.text(BUYER, "/start p_poco"), /Poco X6/)).body.photo), /^sent_/);
+  assert.equal(tg.calls.slice(at).filter((c) => /Salom! Bu/.test(String(c.body.text))).length, 0);
+
+  // Username yo'q: adminlarga xabar boradi, qayta bosilsa takrorlanmaydi
+  await db.setting.deleteMany({ where: { key: "contactUsername" } });
+  await db.member.updateMany({ data: { username: null } });
+  const plain = await say(BUYER, tg.text(BUYER, "/start p_poco"), /Poco X6/);
+  assert.match(JSON.stringify(plain.body.reply_markup), /"callback_data":"ask:poco"/);
+  const from = tg.calls.length;
+  await say(BUYER, tg.press(BUYER, "ask:poco"), /Adminga xabar berdim/);
+  await say(BUYER, tg.press(BUYER, "ask:poco"), /Adminga xabar berdim/);
+  const told = tg.calls.slice(from).filter((c) => /yozmoqchi/.test(String(c.body.text)));
+  assert.deepEqual(told.map((c) => c.body.chat_id).sort(), [ADMIN, ADMIN2]);
+  assert.match(String(told[0].body.text), /tg:\/\/user\?id=2001.*@user_2001/);
+
+  // Sotilgan, yashirilgan yoki o'chirilgan telefon
+  await db.product.update({ where: { id: "poco" }, data: { stock: 0 } });
+  const gone = await say(BUYER, tg.text(BUYER, "/start p_poco"), /sotilgan yoki sotuvdan olingan/);
+  assert.match(JSON.stringify(gone.body.reply_markup), /web_app/);
+  await db.product.update({ where: { id: "poco" }, data: { stock: 1, active: false } });
+  await say(BUYER, tg.text(BUYER, "/start p_poco"), /sotilgan yoki sotuvdan olingan/);
+  await say(BUYER, tg.text(BUYER, "/start p_yoq"), /sotilgan yoki sotuvdan olingan/);
+  await say(BUYER, tg.text(BUYER, "/start"), /Salom! Bu/);
 });

@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { getInstallments, getProductBySlug, getRelatedProducts } from "@/lib/products";
 import { conditionLabels } from "@/lib/format";
 import { batteryText, deliveryText, imeiText, kitText, repairedText, warrantyText, type ListingDetails } from "@/lib/listing-details";
-import { sellerChatUrl } from "@/lib/telegram";
+import { productQuestion, sellerChatUrl } from "@/lib/telegram";
 import { BackButton } from "@/components/back-button";
 import { Gallery } from "@/components/gallery";
 import { Price } from "@/components/price";
@@ -58,8 +58,7 @@ async function ProductDetails({ params }: { params: Params }) {
     ["Yetkazib berish", deliveryText(details, product.delivery)],
   ];
 
-  const message = `Salom! ${product.name}${product.storage ? ` ${product.storage}` : ""}${product.color ? `, ${product.color}` : ""} haqida so'ramoqchi edim.`;
-  const chat = sellerChatUrl(product.contact, message);
+  const chat = sellerChatUrl(product.contact, productQuestion(product));
 
   return (
     <>

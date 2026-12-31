@@ -11,9 +11,10 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Prisma, PrismaClient, type Product, type ProductCost, type Member, type ExternalListing } from "../src/generated/prisma/client";
 import { slugify } from "../src/lib/slug";
 import { formatPrice, conditionLabels } from "../src/lib/format";
-import { buildCaption, CAPTION_LIMIT, captionLength, channelPost, escapeHtml, footerGroups, miniAppLink, type AdFields } from "../src/lib/channel-post";
+import { buildCaption, buyLink, CAPTION_LIMIT, captionLength, channelPost, escapeHtml, footerGroups, miniAppLink, type AdFields } from "../src/lib/channel-post";
 import { getContactUsername, getFooter, CONTACT_KEY, DELIVERY_OFF, POST_DELIVERY_KEY, POST_PHONE_KEY, POST_SHOP_KEY } from "../src/lib/contact";
 import { CHANNEL_POSTING_KEY, channelName, connectChannel, getChannel, type Channel } from "../src/lib/channel-config";
+import { productQuestion, sellerChatUrl } from "../src/lib/telegram";
 import { getInstallmentTerms } from "../src/lib/installments";
 import { formatMoney, moneyChoices, ownMoney, parseMoney, parseRate, priceText, usdToSom, type Money } from "../src/lib/money";
 import { changePrice, NO_DISCOUNT } from "../src/lib/pricing";
@@ -736,9 +737,9 @@ async function refreshApp() {
 type ProductWithSeller = Product & { seller: Member };
 
 const postFor = async (p: ProductWithSeller, sold: boolean) =>
-  channelPost(p, { footer: await getFooter(db, p.seller.username), appUrl: productLink(p.slug), sold });
+  channelPost(p, { footer: await getFooter(db, p.seller.username), appUrl: productLink(p.slug), buyUrl: buyLink(botUsername, p.id), sold });
 
-// Kanalga birinchi rasm chiqadi, qolganlari «Olaman» tugmasi ochadigan telefon sahifasida (albomga tugma qo'yib bo'lmaydi)
+// Kanalga birinchi rasm chiqadi, qolganlari Mini App'dagi telefon sahifasida (albomga tugma qo'yib bo'lmaydi)
 async function sendChannelPost(channel: Channel, p: ProductWithSeller, photo: string | InputFile) {
   return bot.api.sendPhoto(channel.id, photo, { ...(await postFor(p, false)), parse_mode: "HTML" });
 }
@@ -802,7 +803,7 @@ async function refreshChannelPosts(only: Prisma.ProductWhereInput = {}) {
 
 const RATE_IN_CHANNEL_KEY = "usdRateInChannel"; // kanaldagi e'lonlar qaysi kurs bilan yozilgan
 // Post ko'rinishi o'zgarganda shu raqam oshiriladi: kanaldagi sotuvdagi e'lonlar bir marta yangi ko'rinishga o'tadi
-const POST_STYLE = "2";
+const POST_STYLE = "3";
 const POST_STYLE_KEY = "postStyleInChannel";
 const RATE_CHECK_MS = 60_000;
 let syncingRate = false;
@@ -1384,8 +1385,72 @@ async function sendStart(ctx: MyContext) {
   return ctx.reply(helpFor(a), { parse_mode: "HTML", reply_markup: menuFor(a) });
 }
 
+// ---------- Kanaldagi «Olaman»: telefon botda ochiladi ----------
+
+const CONTACT_ADMIN = "💬 Admin bilan bog'lanish";
+const forSale = (p: Product) => p.active && p.stock > 0;
+const uploaded = new Map<string, string>(); // rasm ID -> Telegram file_id: bitta rasm har xaridorga qayta yuklanmasin
+
+async function sendCard(ctx: MyContext, image: string | undefined, caption: string, kb: InlineKeyboard) {
+  const extra = { caption, parse_mode: "HTML" as const, reply_markup: kb };
+  const imageId = image ? imageIdFromUrl(image) : null;
+  const known = imageId ? uploaded.get(imageId) : undefined;
+  if (known) {
+    const sent = await ctx.replyWithPhoto(known, extra).catch(() => null);
+    if (sent) return;
+  }
+  const row = imageId ? await db.image.findUnique({ where: { id: imageId } }) : null;
+  if (!row) return ctx.reply(caption, { parse_mode: "HTML", reply_markup: kb });
+  const sent = await ctx.replyWithPhoto(new InputFile(row.data, "photo.jpg"), extra);
+  const fileId = sent.photo?.at(-1)?.file_id;
+  if (fileId) uploaded.set(row.id, fileId);
+}
+
+const goneText = "😔 Kechirasiz, bu telefon sotilgan yoki sotuvdan olingan.";
+
+async function showPhoneToBuyer(ctx: MyContext, id: string) {
+  const p = await db.product.findUnique({ where: { id }, include: { seller: true } });
+  if (!p || !forSale(p)) {
+    const kb = new InlineKeyboard();
+    if (miniAppHttps) kb.webApp("🛍 Boshqa telefonlarni ko'rish", miniAppHttps);
+    return ctx.reply(goneText, { reply_markup: kb });
+  }
+  const footer = await getFooter(db, p.seller.username);
+  const chat = sellerChatUrl(footer.username, productQuestion(p));
+  const kb = new InlineKeyboard();
+  if (chat) kb.url(CONTACT_ADMIN, chat);
+  else kb.text(CONTACT_ADMIN, `ask:${p.id}`);
+  if (miniAppHttps) kb.row().webApp("🖼 Hamma rasmlar va batafsil", `${miniAppHttps}/phones/${p.slug}`);
+  await sendCard(ctx, p.images[0], buildCaption(p, { footer }), kb);
+}
+
+// Aloqa username'i yo'q bo'lsa: xaridorning o'zi haqida adminlarga xabar boradi
+const asked = new Map<string, number>(); // "odam:telefon" -> qachon
+const ASK_AGAIN_MS = 30 * 60_000;
+
+bot.callbackQuery(/^ask:([\w-]+)$/, async (ctx) => {
+  const p = await db.product.findUnique({ where: { id: ctx.match[1] } });
+  if (!p || !forSale(p)) return ctx.answerCallbackQuery({ text: goneText, show_alert: true });
+  const { phone } = await getFooter(db, null);
+  const key = `${ctx.from.id}:${p.id}`;
+  let sent = Date.now() - (asked.get(key) ?? 0) < ASK_AGAIN_MS;
+  if (!sent) {
+    const who = `<a href="tg://user?id=${ctx.from.id}">${escapeHtml(ctx.from.first_name)}</a>${ctx.from.username ? ` (@${ctx.from.username})` : ""}`;
+    const text = `🛒 <b>${escapeHtml(p.name)}</b> (${priceText(p)}) bo'yicha yozmoqchi: ${who}\n\nXaridorlar to'g'ridan-to'g'ri yozishi uchun «${MENU.contact}»da username kiriting.`;
+    const results = await Promise.allSettled([...SUPERADMIN_IDS].map((id) => bot.api.sendMessage(id, text, { parse_mode: "HTML" })));
+    sent = results.some((r) => r.status === "fulfilled");
+    if (sent) asked.set(key, Date.now());
+  }
+  await ctx.answerCallbackQuery();
+  const call = phone ? `\n☎ ${phone}` : "";
+  await ctx.reply(sent ? `✅ Adminga xabar berdim, u sizga o'zi yozadi.${call}` : `Hozir adminga xabar yetmadi, birozdan keyin yana bosing.${call}`);
+});
+
 bot.command("start", async (ctx) => {
-  return sendStart(ctx);
+  const id = /^p_([\w-]+)$/.exec(ctx.match.trim())?.[1];
+  if (!id) return sendStart(ctx);
+  if (!isStaff(ctx.actor)) await Promise.all([offers.drop(ctx.actor.id), forms.drop(ctx.actor.id)]);
+  return showPhoneToBuyer(ctx, id);
 });
 bot.command("help", sendStart);
 
