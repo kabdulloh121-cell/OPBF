@@ -142,18 +142,22 @@ export function miniAppLink(botUsername: string, shortName: string, param?: stri
   return param ? `${base}?startapp=${param}` : base;
 }
 
-// E'lon ostidagi tugma: telefon sahifasini ochadi (hamma rasmlar va «Sotuvchiga yozish» shu yerda)
-function channelButtons(appUrl: string | null, username: string | null, sold: boolean) {
+// «Olaman» havolasi: bot chatini ochadi, bot o'sha telefonni yuboradi (bot/index.ts, /start).
+// Slug emas, id: Telegram bu yerda 64 belgidan uzun parametrni qabul qilmaydi
+export const buyLink = (botUsername: string, productId: string) => (botUsername ? `https://t.me/${botUsername}?start=p_${productId}` : null);
+
+// E'lon ostidagi tugma: sotuvda «Olaman» (bot chati), sotilganda Mini App
+function channelButtons(appUrl: string | null, buyUrl: string | null, username: string | null, sold: boolean) {
   if (sold) return appUrl ? { inline_keyboard: [[{ text: "📲 Mini App'da ochish", url: appUrl }]] } : undefined;
-  const url = appUrl ?? (username ? `https://t.me/${username}` : null);
+  const url = buyUrl ?? (username ? `https://t.me/${username}` : null);
   return url ? { inline_keyboard: [[{ text: "🛒 Olaman", url }]] } : undefined;
 }
 
 // Kanaldagi e'lonning to'liq ko'rinishi. Eski e'lonlar albom bo'lishi mumkin: albomga tugma qo'yib bo'lmaydi
-export function channelPost(p: AdFields & { telegramMessageIds: number[] }, opts: { footer: Footer; appUrl: string | null; sold: boolean }) {
+export function channelPost(p: AdFields & { telegramMessageIds: number[] }, opts: { footer: Footer; appUrl: string | null; buyUrl: string | null; sold: boolean }) {
   const album = p.telegramMessageIds.length > 1;
   return {
     caption: buildCaption(p, { ...opts, appUrl: album ? opts.appUrl : null }),
-    reply_markup: album ? undefined : channelButtons(opts.appUrl, opts.footer.username, opts.sold),
+    reply_markup: album ? undefined : channelButtons(opts.appUrl, opts.buyUrl, opts.footer.username, opts.sold),
   };
 }

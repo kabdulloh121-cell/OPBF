@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "./db";
 import { getChannel } from "./channel-config";
 import { getFooter } from "./contact";
-import { channelPost, miniAppLink, type AdFields } from "./channel-post";
+import { buyLink, channelPost, miniAppLink, type AdFields } from "./channel-post";
 
 // Admin paneldan sotildi/o'chirildi qilinganda kanal e'lonini yangilash (bot bilan bir xil ko'rinish). Xatolar yutiladi.
 
@@ -35,6 +35,7 @@ async function getBotUsername() {
 }
 
 type PostProduct = AdFields & {
+  id: string;
   slug: string;
   telegramMessageIds: number[];
   seller: { username: string | null };
@@ -44,11 +45,12 @@ export async function markChannelPost(p: PostProduct, sold: boolean) {
   const first = p.telegramMessageIds[0];
   const channel = first ? await getChannel(db) : null;
   if (!channel || !first) return;
-  const appUrl = miniAppLink(await getBotUsername(), process.env.MINIAPP_SHORT_NAME?.trim() ?? "", `p_${p.slug}`);
+  const bot = await getBotUsername();
+  const appUrl = miniAppLink(bot, process.env.MINIAPP_SHORT_NAME?.trim() ?? "", `p_${p.slug}`);
   await tg("editMessageCaption", {
     chat_id: channel.id,
     message_id: first,
-    ...channelPost(p, { footer: await getFooter(db, p.seller.username), appUrl, sold }),
+    ...channelPost(p, { footer: await getFooter(db, p.seller.username), appUrl, buyUrl: buyLink(bot, p.id), sold }),
     parse_mode: "HTML",
   });
 }

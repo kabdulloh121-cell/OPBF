@@ -14,7 +14,7 @@ Sotuvchilar va do'konlar yo'q: hamma telefonni bitta superadmin sotadi. Xaridor 
 ## Qanday ishlaydi
 
 1. Superadmin **➕ Yangi e'lon** orqali e'lon to'ldiradi (savollari va kanaldagi ko'rinishi do'kon botlari bilan bir xil). Telefon Mini App'ga qo'shiladi va (yoqilgan bo'lsa) umumiy kanalga e'lon tushadi.
-2. Kanalga birinchi rasm va **«🛒 Olaman»** tugmasi chiqadi. Tugma Mini App'da shu telefon sahifasini ochadi: hamma rasmlar va «Sotuvchiga yozish» shu yerda.
+2. Kanalga birinchi rasm va **«🛒 Olaman»** tugmasi chiqadi. Tugma bot chatini ochadi: bot o'sha telefonni rasmi va ma'lumotlari bilan yuboradi, ostida **«💬 Admin bilan bog'lanish»** (aloqa username'ining chati tayyor matn bilan ochiladi) va «🖼 Hamma rasmlar va batafsil» (Mini App'dagi telefon sahifasi). Aloqa username'i yo'q bo'lsa, tugma adminlarga xaridor haqida xabar yuboradi.
 3. Mini App'da xaridor telefon sahifasidagi **«Sotuvchiga yozish»** ni bossa, aloqa username'ining Telegram chati ochiladi.
 
 **Aloqa username'i**: ⚙️ Boshqaruv → «Aloqa username'ini o'zgartirish». O'zgarsa, Mini App va kanaldagi e'lonlar yangilanadi (kanalda sekin, fonda). Kiritilmagan bo'lsa, telefon egasining eski username'i ishlatiladi (eski ma'lumotlar buzilmaydi).

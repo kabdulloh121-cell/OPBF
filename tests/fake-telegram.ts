@@ -29,9 +29,12 @@ export class FakeTelegram {
     req.on("data", (c) => (raw += c));
     req.on("end", () => {
       const method = url.split("/").pop()!;
-      // Rasm fayl bo'lib yuborilganda so'rov JSON emas, forma ko'rinishida keladi: undan faqat chat_id kerak
+      // Rasm fayl bo'lib yuborilganda so'rov JSON emas, forma ko'rinishida keladi: undan kerakli qatorlar olinadi
       const chatId = /name="chat_id"\r\n\r\n(-?\d+)/.exec(raw)?.[1];
-      const body = raw.startsWith("{") ? (JSON.parse(raw) as Record<string, unknown>) : chatId ? { chat_id: Number(chatId) } : {};
+      const caption = /name="caption"\r\n\r\n([^]*?)\r\n--/.exec(raw)?.[1];
+      const markup = /name="reply_markup"\r\n\r\n(.*)\r\n/.exec(raw)?.[1];
+      const form: Record<string, unknown> = { chat_id: Number(chatId), ...(caption && { caption }), ...(markup && { reply_markup: JSON.parse(markup) }) };
+      const body = raw.startsWith("{") ? (JSON.parse(raw) as Record<string, unknown>) : chatId ? form : {};
       if (method === "getUpdates") return this.poll(res, Number(body.offset ?? 0));
       this.calls.push({ method, body, at: Date.now() });
       if (this.dropMethods.has(method)) return req.socket.destroy();
@@ -149,6 +152,7 @@ export class FakeTelegram {
     if (method === "getChatMember") return { user: { id: 1, is_bot: true, first_name: "Bot" }, ...this.botRights };
     if (method === "getFile") return { file_id: body.file_id, file_unique_id: "u", file_path: String(body.file_id) };
     if (method === "sendMediaGroup") return (body.media as unknown[]).map(message);
+    if (method === "sendPhoto") return { ...message(), photo: [{ file_id: `sent_${this.nextMessage}`, file_unique_id: "s", width: 1, height: 1 }] };
     if (/^(send|editMessage)/.test(method)) return message();
     return true;
   }
