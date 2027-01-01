@@ -1,3 +1,7 @@
+## 2026-12-31 — `.env` root nomidan tahrirlansa, egasini qaytarish kerak
+- **Diqqat:** root nomidan saqlangan `.env` egasi `root:root` bo'lib qolishi mumkin. Shunda `claudeweb` uni o'qiy olmaydi va `node22: .env: not found` degan chalg'ituvchi xato chiqadi.
+- **Yechim:** har safar tahrirdan keyin `chown claudeweb:claudeweb .env`.
+
 ## 2026-12-28 — 8-do'kon ("Mobile market") markaziy bot/saytga ulandi + sukuna-bot'da ham node22-shim tuzog'i topildi
 - **Nima:** Yangi telefon savdo boti `Mobile market` (`SHOP_ID=8`, workspace/telefon
   savdo botlar oilasi) markaziy tizimga (`@Onlinephonerobot`) ulandi:
