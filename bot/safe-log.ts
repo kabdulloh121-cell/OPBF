@@ -3,6 +3,9 @@
 // Kutubxonalar (masalan @grammyjs/runner) ham console ishlatadi, shuning uchun himoya bitta joyda, console'ning o'zida.
 import { format } from "node:util";
 
+// Mijoz pasporti («Ma'lumotnoma»): yuborib bo'lmagan xabar matni grammY xatosining ichida turadi
+const PASSPORT = /\b[A-Z]{2}\s?\d{7}\b/gi;
+
 const HIDDEN = "<TOKEN YASHIRILDI>";
 const ANY_TOKEN = /\d{6,}:[A-Za-z0-9_-]{30,}/g; // boshqa botning tokeni ham («Yangi bot qo'shish»dan)
 
@@ -10,9 +13,11 @@ export function hideTokens(text: string, token = process.env.TELEGRAM_BOT_TOKEN?
   return (token ? text.replaceAll(token, HIDDEN) : text).replace(ANY_TOKEN, HIDDEN);
 }
 
+export const hidePassports = (text: string) => text.replace(PASSPORT, "<PASPORT YASHIRILDI>");
+
 for (const level of ["log", "info", "warn", "error", "debug"] as const) {
   const write = console[level].bind(console);
-  console[level] = (...args: unknown[]) => write("%s", hideTokens(format(...args)));
+  console[level] = (...args: unknown[]) => write("%s", hidePassports(hideTokens(format(...args))));
 }
 
 // Hech kim ushlamagan xatoni Node o'zi, console'siz yozadi. Bot avvalgidek to'xtaydi, faqat token yashiriladi

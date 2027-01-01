@@ -261,3 +261,21 @@ model CustomerForm {
 
   @@index([sentAt])
 }
+
+// «Ma'lumotnoma»: admin bergan bir martalik havola va uni ochgan mijozning javoblari (bot/info-requests.ts).
+// status: new (havola ishlatilmagan) | open (mijoz javob yozyapti) | paused (to'xtatgan, havola bilan davom etadi) | done
+model InfoRequest {
+  id         String    @id // havoladagi maxfiy kod
+  createdBy  BigInt
+  status     String    @default("new")
+  telegramId BigInt? // havolani birinchi ishlatgan mijoz; boshqalarga endi ochilmaydi
+  username   String?
+  payment    String? // cash | installment
+  answers    Json      @default("{}") // savol kaliti -> javob (muddatli to'lovda pasport ham)
+  messages   Json      @default("[]") // adminlardagi nusxalari: mijoz o'chirilsa, ular ham tozalanadi
+  answeredAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([telegramId, status])
+  @@index([status, answeredAt])
+}
