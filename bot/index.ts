@@ -11,7 +11,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Prisma, PrismaClient, type Product, type ProductCost, type Member, type ExternalListing } from "../src/generated/prisma/client";
 import { slugify } from "../src/lib/slug";
 import { formatPrice, conditionLabels } from "../src/lib/format";
-import { buildCaption, buyLink, CAPTION_LIMIT, captionLength, channelPost, escapeHtml, footerGroups, miniAppLink, type AdFields } from "../src/lib/channel-post";
+import { buildCaption, buyLink, CAPTION_LIMIT, captionLength, channelPost, escapeHtml, escapeTags, footerGroups, miniAppLink, type AdFields } from "../src/lib/channel-post";
 import { getContactUsername, getFooter, CONTACT_KEY, DELIVERY_OFF, POST_DELIVERY_KEY, POST_PHONE_KEY, POST_SHOP_KEY } from "../src/lib/contact";
 import { CHANNEL_POSTING_KEY, channelName, connectChannel, getChannel, type Channel } from "../src/lib/channel-config";
 import { productQuestion, sellerChatUrl } from "../src/lib/telegram";
@@ -28,6 +28,8 @@ import { ShopNotices } from "./shop-notices";
 import { startShopServer, type SoldProduct } from "./shop-server";
 import { CustomerForms, FORM_BUTTON } from "./customer-forms";
 import { InfoRequests } from "./info-requests";
+import { EmojiMenu } from "./emoji-menu";
+import { Labels, PremiumEmojis } from "./premium-emoji";
 import { offerButtons, SELL_BUTTON, SellOffers, sendOffer } from "./sell-offers";
 import { guessBrand, imageIdFromUrl, parseUsername } from "../src/lib/text";
 import { pendingListingText, pendingListingButtons, finalPrice, shopMoney } from "../src/lib/external-listing-view";
@@ -138,6 +140,8 @@ const drafts = new DraftStore(db);
 const offers = new SellOffers(db, bot.api, SUPERADMIN_IDS);
 const forms = new CustomerForms(db, bot.api, SUPERADMIN_IDS);
 const info = new InfoRequests(db, bot.api, SUPERADMIN_IDS);
+const emojis = new PremiumEmojis(db);
+const emojiMenu = new EmojiMenu(emojis, bot.api);
 const notices = new ShopNotices(db, bot.api, SUPERADMIN_IDS);
 
 // Matn kutilayotgan boshqa so'rovlar (aloqa username, joylangan telefon narxi va tavsifi,
@@ -156,6 +160,7 @@ type PromptBody =
   | { kind: "productDescription"; productId: string }
   | { kind: "priceCurrency"; target: PriceTarget; value: number } // "350" yozildi: so'mmi yoki dollarmi?
   | { kind: "usdRate"; pending?: { target: PriceTarget; money: Money } } // pending: narx dollarda yozildi, lekin kurs hali yo'q edi
+  | { kind: "emoji"; index: number } // «Emojilar»: premium emoji yoki ID kutilyapti
   | { kind: "newBotFolder" }
   | { kind: "newBotToken"; folder: string }
   | { kind: "newBotAdmin"; folder: string; token: string };
@@ -207,6 +212,8 @@ const MENU = {
 const OLD_ADD = "➕ Yangi telefon"; // eski panel admin telefonida hali turgan bo'lishi mumkin
 const MENU_LABELS = new Set([...Object.values(MENU), OLD_ADD]);
 const CANCEL = "❌ Bekor qilish";
+const labels = new Labels([...MENU_LABELS, CANCEL]);
+bot.api.config.use(emojis.transformer(labels));
 
 // Xabar yozish maydoni ostidagi asosiy panel: faqat xodim uchun (xaridorda Mini App tugmasi endi matn ostida, inline)
 function menuFor(a: Actor) {
@@ -601,7 +608,7 @@ async function finishApproval(ctx: MyContext, listing: ExternalListing, money: M
   const channelNote = await announceExternal(product, listing.imageIds);
   await updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "approved", ctx.from!.first_name));
   return ctx.reply(
-    [`✅ <b>${escapeHtml(product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi, narxi: ${priceText(product)}.`, escapeHtml(channelNote)].join("\n"),
+    [`✅ <b>${escapeHtml(product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi, narxi: ${priceText(product)}.`, escapeTags(channelNote)].join("\n"),
     { parse_mode: "HTML" },
   );
 }
@@ -925,7 +932,7 @@ async function publish(ctx: MyContext, d: Draft) {
     `✅ <b>${escapeHtml(product.name)}</b> Mini App'ga qo'shildi.`,
     link ? `📲 ${escapeHtml(link)}` : null,
     refreshed ? null : "ℹ️ Mini App'da bir oz kechikib ko'rinishi mumkin (REVALIDATE_SECRET sozlanmagan).",
-    escapeHtml(channelNote),
+    escapeTags(channelNote),
   ].filter(Boolean);
   const kb = new InlineKeyboard();
   if (postUrl) kb.url("🔗 Kanalda ko'rish", postUrl).row();
@@ -1020,7 +1027,9 @@ async function showAdminPanel(ctx: MyContext) {
   const kb = new InlineKeyboard()
     .text("✏️ Aloqa username'ini o'zgartirish", "ad:un")
     .row()
-    .text(rate ? "💵 Dollar kursini o'zgartirish" : "💵 Dollar kursini kiritish", "ad:rate");
+    .text(rate ? "💵 Dollar kursini o'zgartirish" : "💵 Dollar kursini kiritish", "ad:rate")
+    .row()
+    .text("✨ Emojilar", "em:at:0");
   const text = [
     "⚙️ <b>Boshqaruv</b>",
     contact
@@ -1350,6 +1359,9 @@ bot.use(sequentialize(orderKeys));
 bot.use(async (ctx, next) => {
   if (ctx.chat?.type !== "private" || !ctx.from) return;
   ctx.actor = actorFor(ctx.from.id);
+  // Premium emojili panel tugmasi emojisiz yozuv yuboradi: asl yozuviga qaytariladi
+  const label = ctx.message?.text && labels.full(ctx.message.text);
+  if (label) ctx.message.text = label;
   await next();
 });
 
@@ -1362,9 +1374,10 @@ function helpFor(a: Actor) {
     "",
     "➕ <b>Yangi e'lon</b> yoki /yangi: matnni o'zingiz yozasiz yoki savollarga javob berasiz",
     "📋 <b>Ro'yxat</b> yoki /royxat: narx va tavsifni o'zgartirish, sotildi deb belgilash yoki o'chirish",
-    "⚙️ <b>Boshqaruv</b>: aloqa username'i va dollar kursi",
+    "⚙️ <b>Boshqaruv</b>: aloqa username'i, dollar kursi va emojilar",
     "📣 <b>Kanalga e'lon</b>: kanal ulash, e'lonni yoqish/o'chirish, post oxiridagi qatorlar",
     "💵 /kurs: dollar kursini o'zgartirish",
+    "✨ /emojilar: botlardagi emojilarni premium emojiga almashtirish",
     "✉️ <b>Aloqa</b>: xaridorlar yozadigan username'ni o'zgartirish",
     "📊 <b>Hisobot</b>: sotuvlar, tushum va foyda (faqat shu botning o'z e'lonlari)",
     "📝 <b>Anketalar</b>: mijozlar qoldirgan ism, raqam, tuman va qidirayotgan telefoni",
@@ -1639,6 +1652,21 @@ bot.callbackQuery(/^rep:(today|yesterday|week|month|lastmonth)$/, async (ctx) =>
   await showReport(ctx, ctx.match[1] as ReportKind, true);
 });
 
+bot.command("emojilar", (ctx) => (ctx.actor.kind === "super" ? emojiMenu.card(ctx, 0) : undefined));
+bot.callbackQuery(/^em:(at|all|set|off):(\d+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  const [, what, n] = ctx.match;
+  const index = Number(n);
+  if (getPrompt(ctx.from.id)?.kind === "emoji") prompts.delete(ctx.from.id);
+  if (what === "at") return emojiMenu.card(ctx, index, true);
+  if (what === "all") return emojiMenu.grid(ctx, index, true);
+  if (what === "off") return emojiMenu.off(ctx, index);
+  const question = emojiMenu.ask(index);
+  if (!question) return;
+  setPrompt(ctx.from.id, { kind: "emoji", index });
+  await ctx.reply(question, { parse_mode: "HTML", reply_markup: new InlineKeyboard().text(CANCEL, "pr:cancel") });
+});
+
 bot.callbackQuery("ad:rate", async (ctx) => {
   await ctx.answerCallbackQuery();
   await promptRate(ctx);
@@ -1830,6 +1858,10 @@ bot.on("message:text", async (ctx) => {
     const name = parseUsername(text);
     if (!name) return ctx.reply("Kanal nomini tushunmadim. Masalan: @kanal_nomi. Yopiq kanal bo'lsa, «📢 Kanalni tanlash» tugmasini bosing.");
     return tryConnectChannel(ctx, `@${name}`);
+  }
+  if (prompt?.kind === "emoji") {
+    if (await emojiMenu.take(ctx, prompt.index)) prompts.delete(uid);
+    return;
   }
   if (prompt?.kind === "postLine") return savePostLine(ctx, prompt.line, text);
   if (prompt?.kind === "usdRate") return takeRate(ctx, text, prompt.pending);
@@ -2207,6 +2239,7 @@ const STOP_WAIT_MS = 20_000; // to'xtatilganda boshlangan ishlar (rasm yuklash) 
 
 async function main() {
   await db.$connect();
+  await emojis.load();
   await bot.init();
   botUsername = bot.botInfo.username ?? "";
   await bot.api.setMyCommands(
@@ -2241,7 +2274,7 @@ async function main() {
 
   await bot.api.deleteWebhook();
   const runner = run(bot, { runner: { fetch: { allowed_updates: ["message", "callback_query"] } } });
-  const shops = startShopServer(SHOP_API_PORT, { db, notices, onSold: shopSold, onRemoved: shopRemoved });
+  const shops = startShopServer(SHOP_API_PORT, { db, notices, emojis, onSold: shopSold, onRemoved: shopRemoved });
   handleStop(runner, shops);
   console.log(`Bot ishga tushdi: @${botUsername}. Superadminlar: ${[...SUPERADMIN_IDS].join(", ")}`);
   void syncChannelRate();

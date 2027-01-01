@@ -371,7 +371,7 @@ test("«Kanalga e'lon» faqat kanalni, «Boshqaruv» faqat aloqa va kursni ko'rs
   assert.deepEqual(buttons(channel), ["ch:off", "ch:connect", "ps:menu"]);
   assert.equal(await isOn(), true, "tugmani bosishning o'zi e'lonni o'chirmaydi");
   const admin = await say(ADMIN, tg.text(ADMIN, "⚙️ Boshqaruv"), /Boshqaruv/);
-  assert.deepEqual(buttons(admin), ["ad:un", "ad:rate"]);
+  assert.deepEqual(buttons(admin), ["ad:un", "ad:rate", "em:at:0"]);
   assert.doesNotMatch(String(admin.body.text), /[Kk]anal/);
   await say(ADMIN, tg.press(ADMIN, "ch:off"), /o'chirilgan/);
   assert.equal(await isOn(), false);
