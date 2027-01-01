@@ -27,6 +27,7 @@ import { fieldsFor, optionsFor, withUnit, type Field } from "./listing-fields";
 import { ShopNotices } from "./shop-notices";
 import { startShopServer, type SoldProduct } from "./shop-server";
 import { CustomerForms, FORM_BUTTON } from "./customer-forms";
+import { InfoRequests } from "./info-requests";
 import { offerButtons, SELL_BUTTON, SellOffers, sendOffer } from "./sell-offers";
 import { guessBrand, imageIdFromUrl, parseUsername } from "../src/lib/text";
 import { pendingListingText, pendingListingButtons, finalPrice, shopMoney } from "../src/lib/external-listing-view";
@@ -136,6 +137,7 @@ async function activeChannel() {
 const drafts = new DraftStore(db);
 const offers = new SellOffers(db, bot.api, SUPERADMIN_IDS);
 const forms = new CustomerForms(db, bot.api, SUPERADMIN_IDS);
+const info = new InfoRequests(db, bot.api, SUPERADMIN_IDS);
 const notices = new ShopNotices(db, bot.api, SUPERADMIN_IDS);
 
 // Matn kutilayotgan boshqa so'rovlar (aloqa username, joylangan telefon narxi va tavsifi,
@@ -192,6 +194,7 @@ const MENU = {
   // o'z hisobotiga kirgan sotuvlar bu yerga kirmaydi.
   report: "📊 Hisobot",
   forms: "📝 Anketalar",
+  info: "❓ Ma'lumotnoma",
   app: "🛍 Mini App",
   help: "ℹ️ Yordam",
   // "Telefon savdo botlari" oilasidagi mustaqil do'kon-botlardan API orqali kelgan,
@@ -211,6 +214,7 @@ function menuFor(a: Actor) {
   const kb = new Keyboard();
   kb.text(MENU.add).text(MENU.list).row().text(MENU.admin).text(MENU.help).row().text(MENU.channel).text(MENU.contact);
   kb.row().text(MENU.report).text(MENU.forms);
+  kb.row().text(MENU.info);
   kb.row().text(MENU.pending);
   kb.row().text(MENU.bots);
   // Panel tugmasidan to'g'ridan-to'g'ri ochilsa, Telegram kimligini bermaydi va Admin bo'limi chiqmaydi.
@@ -1364,6 +1368,7 @@ function helpFor(a: Actor) {
     "✉️ <b>Aloqa</b>: xaridorlar yozadigan username'ni o'zgartirish",
     "📊 <b>Hisobot</b>: sotuvlar, tushum va foyda (faqat shu botning o'z e'lonlari)",
     "📝 <b>Anketalar</b>: mijozlar qoldirgan ism, raqam, tuman va qidirayotgan telefoni",
+    "❓ <b>Ma'lumotnoma</b>: mijozga havola berasiz, bot undan naqd yoki muddatli to'lovni va davomini so'raydi",
     "🔎 Telefon nomini yozsangiz, qidirib beraman",
     "🛍 <b>Mini App</b>: xaridorlar ko'radigan ro'yxat va Admin bo'limi",
     "❌ <b>Bekor qilish</b> yoki /bekor: joriy ishni bekor qilish",
@@ -1376,7 +1381,7 @@ async function sendStart(ctx: MyContext) {
   const a = ctx.actor;
   if (a.kind === "buyer") {
     // Pastki panelda emas, xabar matni ostida (inline) tugma: Mini App shu yerdan ham to'g'ridan-to'g'ri ochiladi
-    await Promise.all([offers.drop(a.id), forms.drop(a.id)]);
+    await Promise.all([offers.drop(a.id), forms.drop(a.id), info.pause(a.id)]);
     const kb = new InlineKeyboard();
     if (miniAppHttps) kb.webApp("🛍 Telefonlarni ko'rish", miniAppHttps).row();
     kb.add(SELL_BUTTON).row().add(FORM_BUTTON);
@@ -1447,9 +1452,10 @@ bot.callbackQuery(/^ask:([\w-]+)$/, async (ctx) => {
 });
 
 bot.command("start", async (ctx) => {
-  const id = /^p_([\w-]+)$/.exec(ctx.match.trim())?.[1];
+  const [, kind, id] = /^([pq])_([\w-]+)$/.exec(ctx.match.trim()) ?? [];
   if (!id) return sendStart(ctx);
-  if (!isStaff(ctx.actor)) await Promise.all([offers.drop(ctx.actor.id), forms.drop(ctx.actor.id)]);
+  if (!isStaff(ctx.actor)) await Promise.all([offers.drop(ctx.actor.id), forms.drop(ctx.actor.id), info.pause(ctx.actor.id)]);
+  if (kind === "q") return info.open(ctx, id, isStaff(ctx.actor));
   return showPhoneToBuyer(ctx, id);
 });
 bot.command("help", sendStart);
@@ -1463,13 +1469,16 @@ bot.use(async (ctx, next) => {
   await next();
 });
 
-// Xaridor uchun uchta ish bor: telefonini taklif qilish, anketa va Mini App tugmasi
+// Xaridor uchun to'rtta ish bor: telefonini taklif qilish, anketa, admin yuborgan ma'lumotnoma va Mini App tugmasi
 bot.use(async (ctx, next) => {
   if (isStaff(ctx.actor)) return next();
   // Bir vaqtda bitta suhbat: ikkinchisi boshlansa, birinchisining chala javoblari o'chadi
-  if (ctx.callbackQuery?.data === SELL_BUTTON.callback_data) await forms.drop(ctx.from!.id);
-  if (/^form:(start|new)$/.test(ctx.callbackQuery?.data ?? "")) await offers.drop(ctx.from!.id);
-  if ((await forms.handle(ctx)) || (await offers.handle(ctx))) return;
+  const uid = ctx.from!.id;
+  const data = ctx.callbackQuery?.data ?? "";
+  if (data === SELL_BUTTON.callback_data) await Promise.all([forms.drop(uid), info.pause(uid)]);
+  if (/^form:(start|new)$/.test(data)) await Promise.all([offers.drop(uid), info.pause(uid)]);
+  if (/^info:(cash|installment):/.test(data)) await Promise.all([offers.drop(uid), forms.drop(uid)]);
+  if ((await info.handle(ctx)) || (await forms.handle(ctx)) || (await offers.handle(ctx))) return;
   if (ctx.callbackQuery) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
   return sendStart(ctx);
 });
@@ -1535,6 +1544,29 @@ bot.callbackQuery(/^forms:(\d+)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   await forms.list(ctx, Number(ctx.match[1]), true);
 });
+
+bot.hears(MENU.info, (ctx) => info.menu(ctx));
+bot.callbackQuery("iq:link", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await info.link(ctx, botUsername);
+});
+bot.callbackQuery(/^iq:list(?::(\d+))?$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await info.list(ctx, Number(ctx.match[1] ?? 0), ctx.match[1] !== undefined);
+});
+bot.callbackQuery(/^iq:view:([\w-]+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await info.view(ctx, ctx.match[1]);
+});
+bot.callbackQuery(/^iq:(full|hide):([\w-]+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await info.reveal(ctx, ctx.match[2], ctx.match[1] === "full");
+});
+bot.callbackQuery(/^iq:(del|keep|delok):([\w-]+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await info.remove(ctx, ctx.match[1], ctx.match[2]);
+});
+
 bot.hears(MENU.pending, (ctx) => (ctx.actor.kind === "super" ? showPendingExternalList(ctx) : undefined));
 bot.hears(MENU.bots, (ctx) => (ctx.actor.kind === "super" ? showBotsMenu(ctx) : undefined));
 
@@ -2200,6 +2232,7 @@ async function main() {
 
   await offers.cleanup();
   await forms.cleanup();
+  await info.cleanup();
   // Xabarlarni qabul qilishdan oldin tiklaymiz: aks holda birinchi javob e'lonsiz qabul qilinadi
   const restored = await drafts.load(SUPERADMIN_IDS);
   for (const r of restored) {

@@ -12,11 +12,11 @@ const CANCEL = "❌ Bekor qilish";
 
 export const FORM_BUTTON = { text: "📝 Anketa to'ldirish", callback_data: "form:start" };
 
-const DISTRICTS = [
+export const DISTRICTS = [
   "Farg'ona shahri", "Marg'ilon", "Qo'qon", "Quvasoy", "Quva", "Toshloq", "Oltiariq", "Rishton", "Bag'dod", "Buvayda",
   "Beshariq", "Dang'ara", "Furqat", "Qo'shtepa", "So'x", "Uchko'prik", "Yozyovon", "O'zbekiston tumani", "Farg'ona tumani",
 ];
-const BUDGETS = ["2 mln gacha", "2–4 mln", "4–7 mln", "7–12 mln", "12 mlndan ko'p"];
+export const BUDGETS = ["2 mln gacha", "2–4 mln", "4–7 mln", "7–12 mln", "12 mlndan ko'p"];
 
 type Step = "name" | "phone" | "district" | "wanted" | "budget" | "confirm";
 type Draft = { step: Step; name?: string; phone?: string | null; district?: string | null; wanted?: string | null; budget?: string | null };

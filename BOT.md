@@ -7,7 +7,7 @@ Tizim ikki qismdan iborat: **Mini App** (xaridorlar ko'radi, saytga hech kim kir
 | Rol | Kim | Nima qila oladi |
 | --- | --- | --- |
 | **Superadmin** | `TELEGRAM_ADMIN_IDS` dagi odam | Telefon qo'shadi, narx/tavsifni o'zgartiradi, sotildi/o'chirish, kanal tugmasi, aloqa username'i |
-| **Xaridor** | Boshqa hamma | Mini App'da ko'radi va «Sotuvchiga yozish» bosadi, botda «Telefonimni sotaman» orqali o'z telefonini taklif qiladi, xohlasa anketa to'ldiradi |
+| **Xaridor** | Boshqa hamma | Mini App'da ko'radi va «Sotuvchiga yozish» bosadi, botda «Telefonimni sotaman» orqali o'z telefonini taklif qiladi, xohlasa anketa to'ldiradi, admin yuborgan ma'lumotnoma havolasiga javob beradi |
 
 Sotuvchilar va do'konlar yo'q: hamma telefonni bitta superadmin sotadi. Xaridor «Sotuvchiga yozish» ni bossa, **aloqa username'i**ga yoziladi.
 
@@ -48,6 +48,18 @@ Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: «Tezkor»
 - Xaridor `/start` ostidagi «📝 Anketa to'ldirish»ni bosadi: ism → telefon raqami → tuman → qidirayotgan telefoni → puli → yuborish. Anketa ixtiyoriy. Ismdan boshqa savollarni o'tkazib yuborish mumkin, faqat username'i yo'q odam raqamini yozishi shart (aks holda u bilan bog'lanib bo'lmaydi).
 - Bir odamda bitta anketa bo'ladi. U tugmani yana bossa, anketasini ko'radi, qaytadan to'ldiradi yoki o'chiradi.
 - Anketa hamma superadminga xabar bo'lib boradi va «📝 Anketalar»da turadi (yangisi tepada, 5 tadan). Bir kun ichida qayta to'ldirilsa, yangi xabar bormaydi, eskisi yangilanadi. Kod: `bot/customer-forms.ts`, jadval: `CustomerForm`.
+
+## Ma'lumotnoma
+
+- Superadmin «❓ Ma'lumotnoma»ni bosadi, ikkita tugma chiqadi: «🔗 Havola» (har bosilganda yangi havola) va «👥 Mijozlar» (javob berganlar ro'yxati).
+- Havola bitta mijoz uchun: to'lov turini birinchi tanlagan odamniki bo'ladi, boshqalarga ochilmaydi. Javobsiz havola 30 kundan keyin o'chadi.
+- Mijoz avval «Naqd» yoki «Muddatli to'lov»ni tanlaydi. Naqd: ism, raqam, tuman, telefon, puli. Muddatli: birinchi savol MIB qarzi («Bor» bo'lsa, muddatli to'lov berilmaydi, faqat naqd taklif qilinadi), keyin ism-familiya, raqam, tuman, telefon, boshlang'ich to'lov, necha oy (Admin → Sozlamalar'dagi bo'lib to'lash shartlaridan, kiritilmagan bo'lsa 3, 6, 12), pasport, tug'ilgan sana, karta raqami va unga ulangan telefon.
+- Kartaning amal qilish muddati, CVV va SMS kod hech qachon so'ralmaydi.
+- Pasport, tug'ilgan sana, karta va unga ulangan raqam bazada shifrlangan (`bot/secret-box.ts`). Kalit serverdagi `.info-key` faylida, bot uni o'zi yaratadi; u bazaga, zaxiraga va GitHub'ga tushmaydi. Fayl yo'qolsa, eski javoblardagi shu ma'lumotlarni o'qib bo'lmaydi: server ko'chirilsa, uni ham olib o'ting.
+- Adminga bu ma'lumotlar yashirilgan holda boradi, «👁 Pasport va kartani ko'rish» ochadi, «🙈 Yashirish» yopadi. Mijozning o'zi yozgan xabar chatdan o'chiriladi. Bot logida pasport va karta raqami yashiriladi.
+- «🗑 O'chirish» mijozni bazadan va adminlar chatidagi nusxalardan o'chiradi.
+- To'xtatsa yoki boshqa ish boshlasa, havolani yana bosib shu joyidan davom etadi. Javoblar hamma superadminga boradi.
+- «Anketalar»dan farqi: anketani mijoz o'zi boshlaydi. Kod: `bot/info-requests.ts` (savollar `QUESTIONS` va `STEPS`da), jadval: `InfoRequest`.
 
 ## Do'kon botlari
 
