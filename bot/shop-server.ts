@@ -5,6 +5,7 @@
 //   POST /api/external/price      narx o'zgardi: admin tasdiqlagach saytda almashadi
 //   POST /api/external/sold       sotildi: darhol bajariladi, adminga xabar boradi
 //   POST /api/external/removed    sotuvdan olindi: darhol bajariladi, adminga xabar boradi
+//   POST /api/external/emojis     do'kon boti har daqiqada premium emojilar ro'yxatini oladi, o'zida chiqayotganini aytadi
 //
 // Sarlavha: x-external-secret. Bot o'chiq bo'lsa, do'kon boti o'zida saqlab turib, keyin qayta yuboradi.
 import { createServer, type IncomingMessage } from "node:http";
@@ -18,6 +19,7 @@ import { imageType } from "../src/lib/image-type";
 import { MAX_PRICE, MAX_USD, type Currency } from "../src/lib/money";
 import { allow } from "../src/lib/rate-limit";
 import { guessBrand } from "../src/lib/text";
+import type { PremiumEmojis } from "./premium-emoji";
 import type { ShopNotices } from "./shop-notices";
 
 const MAX_BODY = 40 * 1024 * 1024; // 10 ta rasm uchun bemalol yetadi: Telegram rasmi odatda 200-300 KB
@@ -104,6 +106,8 @@ const listingSchema = z
     message: "Dollardagi narx yoki ustama juda katta (ustama ham dollarda bo'lishi kerak)",
   });
 
+const emojisSchema = z.object({ shopId: key.shopId, rights: z.object({ private: z.boolean().optional(), channel: z.boolean().optional() }).optional() });
+
 // ---------- Ishlar ----------
 
 type Answer = { status: number; json: Record<string, unknown> };
@@ -114,11 +118,12 @@ export type SoldProduct = Prisma.ProductGetPayload<{ include: { seller: true } }
 export type ShopDeps = {
   db: PrismaClient;
   notices: ShopNotices;
+  emojis: PremiumEmojis;
   onSold(products: SoldProduct[]): Promise<unknown>; // sayt va kanalni yangilaydi, adminga aytadi (products: bitta telefonning nusxalari)
   onRemoved(products: Product[], shop: string): Promise<unknown>;
 };
 
-export function shopRoutes({ db, notices, onSold, onRemoved }: ShopDeps) {
+export function shopRoutes({ db, notices, emojis, onSold, onRemoved }: ShopDeps) {
   async function price(k: { shopId: number; externalPhoneId: number }, value: number, given?: Currency) {
     const r = await requestPrice(db, k, value, given);
     if (r.kind === "listing") {
@@ -196,6 +201,10 @@ export function shopRoutes({ db, notices, onSold, onRemoved }: ShopDeps) {
   });
 
   return {
+    emojis: route(emojisSchema, 30, async (b) => {
+      emojis.learn(b.shopId, b.rights ?? {});
+      return ok({ emojis: emojis.ids() });
+    }),
     listings: route(listingSchema, 60, listing),
     price: route(priceSchema, 200, async (b) => ok(await price({ shopId: b.shopId, externalPhoneId: b.externalPhoneId }, b.price, b.currency))),
     sold: route(keySchema, 200, async (b) => {

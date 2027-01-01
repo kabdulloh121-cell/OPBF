@@ -14,6 +14,8 @@ export class FakeTelegram {
   chats = new Map<string, Record<string, unknown>>(); // getChat: id yoki "@nom" bo'yicha
   dropMethods = new Set<string>(); // shu so'rovlarda aloqa javobsiz uziladi
   botRights: Record<string, unknown> = {}; // getChatMember: botning kanaldagi huquqlari
+  premium: "ok" | "dropped" | "refused" = "dropped"; // premium emojili xabar: o'tadi | oddiysi qoladi | xato qaytadi
+  premiumIds = new Set<string>(); // getCustomEmojiStickers taniydigan ID'lar
   private pending: Update[] = [];
   private waiting: ServerResponse | null = null;
   private nextUpdate = 1;
@@ -41,6 +43,10 @@ export class FakeTelegram {
       if (method === "getChat" && !this.chats.has(String(body.chat_id))) {
         res.statusCode = 400;
         return res.end(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: chat not found" }));
+      }
+      if (this.premium === "refused" && /tg-emoji|custom_emoji/.test(raw) && method !== "getCustomEmojiStickers") {
+        res.statusCode = 400;
+        return res.end(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: DOCUMENT_INVALID" }));
       }
       if (method === "sendPhoto") {
         setTimeout(() => this.reply(res, this.result(method, body)), this.photoDelayMs);
@@ -146,7 +152,9 @@ export class FakeTelegram {
   }
 
   private result(method: string, body: Record<string, unknown>) {
-    const message = () => ({ message_id: this.nextMessage++, date: 1, chat: { id: body.chat_id, type: "private" } });
+    const kept = this.premium === "ok" && /tg-emoji|"custom_emoji"/.test(JSON.stringify(body)) ? { entities: [{ type: "custom_emoji" }] } : {};
+    const message = () => ({ message_id: this.nextMessage++, date: 1, chat: { id: body.chat_id, type: "private" }, ...kept, reply_markup: body.reply_markup });
+    if (method === "getCustomEmojiStickers") return (body.custom_emoji_ids as string[]).filter((id) => this.premiumIds.has(id)).map((id) => ({ custom_emoji_id: id }));
     if (method === "getMe") return { id: 1, is_bot: true, first_name: "Bot", username: "sinov_bot" };
     if (method === "getChat") return this.chats.get(String(body.chat_id));
     if (method === "getChatMember") return { user: { id: 1, is_bot: true, first_name: "Bot" }, ...this.botRights };

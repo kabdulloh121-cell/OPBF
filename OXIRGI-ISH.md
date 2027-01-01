@@ -1,3 +1,9 @@
+## 2027-01-01 — «Emojilar»: premium emojilar asosiy bot va 13 do'kon botida
+- **Nima:** «⚙️ Boshqaruv» → «✨ Emojilar» yoki `/emojilar`. Emojilar bittalab chiqadi (`bot/emoji-list.ts`), admin premium emoji yoki ID yuboradi. Bitta ID hamma botga.
+- **Qanday:** `bot/premium-emoji.ts` xabarni Telegram'ga yuborish paytida almashtiradi. Do'kon botlari ro'yxatni `POST /api/external/emojis` dan oladi. `Setting` jadvalida turadi, migratsiya yo'q.
+- **Shart:** bot egasida Telegram Premium; kanalda ham chiqishi uchun Fragment username. Bo'lmasa oddiy emoji qoladi.
+- **Diqqat:** bot matniga yangi emoji qo'shilsa, `bot/emoji-list.ts` ga ham qo'shing. Saytning admin panelidan tahrirlangan kanal postida emoji oddiy bo'ladi.
+
 ## 2026-12-31 — `.env` root nomidan tahrirlansa, egasini qaytarish kerak
 - **Diqqat:** root nomidan saqlangan `.env` egasi `root:root` bo'lib qolishi mumkin. Shunda `claudeweb` uni o'qiy olmaydi va `node22: .env: not found` degan chalg'ituvchi xato chiqadi.
 - **Yechim:** har safar tahrirdan keyin `chown claudeweb:claudeweb .env`.

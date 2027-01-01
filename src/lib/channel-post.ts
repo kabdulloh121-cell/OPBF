@@ -21,14 +21,17 @@ export type AdFields = {
   details?: unknown; // ListingDetails
 };
 
-export function escapeHtml(s: string) {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
+// Odam o'zi yozgan emojilar kod bilan yoziladi (&#128293;): ko'rinishi o'sha, lekin bot ularni premium emojiga almashtirmaydi
+// (bot/premium-emoji.ts). «✅ Ishlaydi», «❌ Ro'yxatdan o'tmagan» kabi tayyor javoblar botniki, ular almashadi.
+const USER_EMOJI = /(?![✅❌] (?:Ishla|Ro'yxatdan ))\p{Extended_Pictographic}/gu;
+
+export const escapeTags = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); // botning o'z matni uchun
+export const escapeHtml = (s: string) => escapeTags(s).replace(USER_EMOJI, (c) => `&#${c.codePointAt(0)};`);
 
 // Telegram rasm izohi 1024 belgidan oshmasligi kerak (HTML teglarsiz hisoblanadi)
 export const CAPTION_LIMIT = 1024;
 
-export const captionLength = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&(amp|lt|gt);/g, "x").length;
+export const captionLength = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&(amp|lt|gt);/g, "x").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(n)).length;
 
 const joinGroups = (groups: string[][]) =>
   groups
