@@ -48,3 +48,6 @@ next-env.d.ts
 
 # bazadan zaxira nusxalar (deploy/backup.sh) — GitHub'ga chiqmasin
 /backups
+
+# «Ma'lumotnoma»: pasport va karta shu kalit bilan shifrlanadi, GitHub'ga chiqmasin (bot/secret-box.ts)
+/.info-key

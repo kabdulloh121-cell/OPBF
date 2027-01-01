@@ -1,10 +1,14 @@
 // «Ma'lumotnoma»: havola orqali naqd/muddatli to'lov savollari. Haqiqiy PostgreSQL va soxta Telegram bilan (bot.test.ts kabi).
 import { after, afterEach, before, beforeEach, test } from "node:test";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
-import { hidePassports } from "../bot/safe-log";
+import { readBirth, readCard } from "../bot/info-requests";
+import { hidePersonal } from "../bot/safe-log";
 import { FakeTelegram } from "./fake-telegram";
 
 const DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -15,6 +19,7 @@ const ADMIN2 = 1002;
 const BUYER = 2001;
 const OTHER = 2002;
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: DATABASE_URL }) });
+const KEY_FILE = join(mkdtempSync(join(tmpdir(), "info-")), "key");
 let tg: FakeTelegram;
 let root: string;
 let bot: ChildProcess | null = null;
@@ -28,6 +33,7 @@ async function startBot() {
       TELEGRAM_ADMIN_IDS: `${ADMIN},${ADMIN2}`,
       TELEGRAM_CHANNEL_ID: "",
       TELEGRAM_API_ROOT: root,
+      INFO_KEY_FILE: KEY_FILE,
       MINIAPP_URL: "https://sinov.example",
       SITE_URL: "",
       SITE_INTERNAL_URL: "",
@@ -83,6 +89,7 @@ beforeEach(async () => {
 });
 afterEach(stopBot);
 after(async () => {
+  rmSync(KEY_FILE, { force: true });
   tg.stop();
   await db.$disconnect();
 });
@@ -96,31 +103,63 @@ async function newLink() {
 const saved = (id: string) => db.infoRequest.findUniqueOrThrow({ where: { id } });
 const start = (id: string, uid = BUYER, expect = /qanday olmoqchisiz/) => say(uid, tg.text(uid, `/start q_${id}`), expect);
 
-test("muddatli to'lov: savollar beriladi, hamma adminga boradi va «Mijozlar»da turadi", async () => {
+// Karta va pasport to'qima
+const CARD = "8600 1111 2222 3456";
+
+test("muddatli to'lov: MIB, pasport va karta; adminga yashirin boradi, bazada shifrlangan; o'chirsa bo'ladi", async () => {
   assert.match(buttons(await say(ADMIN, tg.text(ADMIN, "❓ Ma'lumotnoma"), /Ma'lumotnoma/)), /iq:link.*iq:list/);
   const id = await newLink();
   assert.notEqual(await newLink(), id); // har safar yangi
   await start(id);
-  await press(`info:installment:${id}`, /1\/7\. Ismingiz/);
-  await text("Ali <b>", /2\/7\. Telefon raqamingiz/);
+  assert.match(buttons(await press(`info:installment:${id}`, /1\/11\. MIBda/)), /Yo'q.*Bor/);
+  await text("bilmadim", /1\/11\. MIBda/);
+  await press(`info:a:${id}:mib:Yo'q`, /2\/11\. Ism va familiyangiz/);
+  await text("Ali <b>", /3\/11\. Telefon raqamingiz/);
   await text("salom", /tushunmadim/);
-  await say(BUYER, tg.contact(BUYER, "998901112233"), /3\/7\. Qayerdansiz/);
-  await press(`info:a:${id}:district:Quva`, /4\/7\. Qanday telefon/);
-  await text("iPhone 13 & qora", /5\/7\. Boshida/);
-  assert.match(buttons(await text("2 mln", /6\/7\. Necha oyga/)), /3 oy.*6 oy.*12 oy/);
+  await say(BUYER, tg.contact(BUYER, "998901112233"), /4\/11\. Qayerdansiz/);
+  await press(`info:a:${id}:district:Quva`, /5\/11\. Qanday telefon/);
+  await text("iPhone 13 & qora", /6\/11\. Boshida/);
+  assert.match(buttons(await text("2 mln", /7\/11\. Necha oyga/)), /3 oy.*6 oy.*12 oy/);
   await alert(BUYER, `info:a:${id}:months:99 oy`, /eskirgan/);
   await alert(BUYER, `info:a:${id}:district:Quva`, /eskirgan/);
-  assert.match(String((await press(`info:a:${id}:months:6 oy`, /7\/7\. Pasport/)).body.text), /Faqat do'kon admini ko'radi/);
-  await text("AB 123", /Ikki harf va yetti raqam/);
+  await press(`info:a:${id}:months:6 oy`, /8\/11\. Pasport/);
   let at = tg.calls.length;
-  tg.push(tg.text(BUYER, "ab 1234567"));
+  await text("AB 123", /Ikki harf va yetti raqam/);
+  await text("ab 1234567", /9\/11\. Tug'ilgan/);
+  await text("31.02.1995", /Kun, oy va yilni/);
+  await text("5.3.1995", /10\/11\. Karta raqamingiz[^]*SMS kodni so'ramaymiz/);
+  await text(`${CARD} 12/29`, /16 ta raqamni/);
+  const last = await text(CARD, /11\/11\. Shu kartaga/);
+  assert.equal(tg.calls.slice(at).filter((c) => c.method === "deleteMessage").length, 6); // noto'g'risi ham o'chadi
+  assert.match(buttons(last), /\+998901112233/);
+  at = tg.calls.length;
+  tg.push(tg.press(BUYER, `info:a:${id}:cardPhone:☎ +998901112233`));
   await tg.waitFor(BUYER, /Rahmat/, at);
   const c = await tg.waitFor(ADMIN, /muddatli to'lov/, at);
   await tg.waitFor(ADMIN2, /muddatli to'lov/, at);
-  assert.match(String(c.body.text), /Ali &lt;b&gt;<\/a>, @user_2001\n☎ \+998901112233\n📍 Quva\n📱 iPhone 13 &amp; qora\n💰 Boshida: 2 mln\n📅 Muddat: 6 oy\n🪪 Pasport: AB1234567$/);
-  assert.match(buttons(c), /t\.me\/user_2001/);
+  assert.match(
+    String(c.body.text),
+    /MIBda qarzi: Yo'q\n👤 <a [^>]*>Ali &lt;b&gt;<\/a>, @user_2001\n☎ \+998901112233\n📍 Quva\n📱 iPhone 13 &amp; qora\n💰 Boshida: 2 mln\n📅 Muddat: 6 oy\n🪪 Pasport: •••• 567\n🎂 Tug'ilgan sana: ••\.••\.••••\n💳 Karta: •••• 3456\n📲 Kartaga ulangan raqam: •••• 2233$/,
+  );
+  assert.match(buttons(c), new RegExp(`iq:full:${id}.*user_2001.*iq:del`));
+  // Bazada ochiq holda yo'q
+  const row = JSON.stringify((await saved(id)).answers);
+  assert.doesNotMatch(row, /1234567|3456|1995/);
+  assert.equal(statSync(KEY_FILE).mode & 0o777, 0o600);
+  // Ochish va yashirish shu xabarning o'zida
+  const edited = async (data: string) => {
+    const from = tg.calls.length;
+    tg.push(tg.press(ADMIN, data));
+    await tg.waitCount("editMessageText", 1, from);
+    return String(tg.calls.slice(from).find((x) => x.method === "editMessageText")!.body.text);
+  };
+  await stopBot();
+  await startBot(); // kalit faylda: qayta yonsa ham ochiladi
+  assert.match(await edited(`iq:full:${id}`), /AB1234567\n🎂 Tug'ilgan sana: 05\.03\.1995\n💳 Karta: 8600 1111 2222 3456\n📲 Kartaga ulangan raqam: \+998901112233$/);
+  assert.match(await edited(`iq:hide:${id}`), /Karta: •••• 3456/);
+  await alert(BUYER, `iq:full:${id}`, /Ruxsat yo'q/);
   assert.match(buttons(await say(ADMIN, tg.press(ADMIN, "iq:list"), /Mijozlar: 1 ta/)), new RegExp(`Muddatli.*iq:view:${id}`));
-  await say(ADMIN, tg.press(ADMIN, `iq:view:${id}`), /Muddat: 6 oy/);
+  await say(ADMIN, tg.press(ADMIN, `iq:view:${id}`), /Karta: •••• 3456/);
   await until(async () => ((await saved(id)).messages as unknown[]).length === 3);
   await start(id, BUYER, /javob bergansiz/);
   await text("salom", /Salom! Bu telefonlar bozori/); // tugagach, bot odatdagidek ishlaydi
@@ -131,12 +170,32 @@ test("muddatli to'lov: savollar beriladi, hamma adminga boradi va «Mijozlar»da
   assert.equal(await db.infoRequest.count({ where: { id } }), 1);
   at = tg.calls.length;
   await say(ADMIN, tg.press(ADMIN, `iq:delok:${id}`), /bazadan o'chirildi\.$/);
-  assert.equal(tg.calls.slice(at).filter((c) => c.method === "editMessageText").length, 3);
+  assert.equal(tg.calls.slice(at).filter((x) => x.method === "editMessageText").length, 3);
   assert.equal(await db.infoRequest.count({ where: { id } }), 0);
 });
 
-test("pasport raqami logga tushmaydi", () => {
-  assert.equal(hidePassports("xato: Pasport: AB1234567, ab 7654321 tugadi"), "xato: Pasport: <PASPORT YASHIRILDI>, <PASPORT YASHIRILDI> tugadi");
+test("MIBda qarzi bor: muddatli to'lov berilmaydi, faqat naqd", async () => {
+  const id = await newLink();
+  await start(id);
+  await press(`info:installment:${id}`, /MIBda/);
+  assert.doesNotMatch(buttons(await press(`info:a:${id}:mib:Bor`, /muddatli to'lovga bera olmaymiz/)), /installment/);
+  await press(`info:installment:${id}`, /bera olmaymiz/); // eski tugma ham, havola ham aylanib o'tishga yo'l bermaydi
+  await start(id, BUYER, /bera olmaymiz/);
+  await press(`info:cash:${id}`, /1\/5\. Ismingiz/);
+  await text("Ali", /2\/5/);
+  await text("901112233", /3\/5/);
+  await text("Quva", /4\/5/);
+  await text("Redmi", /5\/5/);
+  const c = await say(BUYER, tg.text(BUYER, "3 mln"), /naqd<\/b>[^]*3 mln\n⚖️ MIBda qarzi: Bor$/, ADMIN);
+  assert.doesNotMatch(buttons(c), /iq:full/);
+});
+
+test("sana va karta tekshiruvi; pasport va karta logga tushmaydi", () => {
+  assert.equal(readBirth("25/03/1995"), "25.03.1995");
+  for (const bad of ["25.13.1995", "29.02.1995", "25.03.95", "25.03.2999", "salom"]) assert.equal(readBirth(bad), null);
+  assert.equal(readCard("9860-1111-2222-3456"), "9860 1111 2222 3456");
+  for (const bad of ["8600 1111 2222", "8600 1111 2222 3456 123", "salom"]) assert.equal(readCard(bad), null);
+  assert.equal(hidePersonal(`Pasport: AB1234567, ab 7654321, ${CARD}, 8600111122223456 tugadi`), "Pasport: <PASPORT YASHIRILDI>, <PASPORT YASHIRILDI>, <KARTA YASHIRILDI>, <KARTA YASHIRILDI> tugadi");
 });
 
 test("naqd: qayta yonsa davom etadi; boshqa odamga va adminga ochilmaydi", async () => {
@@ -166,17 +225,19 @@ test("to'xtatilsa, havola bilan davom etadi; boshqa suhbatlar bilan aralashmaydi
   await text("❌ Bekor qilish", /To'xtatildi/);
   await text("salom", /Bu telefonlar bozori/);
   await start(id);
-  await press(`info:installment:${id}`, /2\/7/); // turini almashtirdi, ismi qayta so'ralmaydi
+  await press(`info:installment:${id}`, /1\/11/); // turini almashtirdi
   await press("form:start", /1\/5\. Ismingiz/);
   await text("Vali", /2\/5/);
   assert.equal((await saved(id)).status, "paused");
   await start(id);
-  await press(`info:installment:${id}`, /2\/7/);
+  await press(`info:installment:${id}`, /1\/11/);
+  await press(`info:a:${id}:mib:Yo'q`, /2\/11/);
+  await text("Ali Valiyev", /3\/11/);
   assert.equal(await db.customerForm.count(), 0);
-  await text("901112233", /3\/7/);
-  await text("Quva", /4\/7/);
-  await text("iPhone", /5\/7/);
-  assert.match(buttons(await press(`info:a:${id}:down:To'lovsiz`, /6\/7/)), /4 oy/);
+  await text("901112233", /4\/11/);
+  await text("Quva", /5\/11/);
+  await text("iPhone", /6\/11/);
+  assert.match(buttons(await press(`info:a:${id}:down:To'lovsiz`, /7\/11/)), /4 oy/);
   await text("/start", /Bu telefonlar bozori/);
   assert.equal((await saved(id)).status, "paused");
 });

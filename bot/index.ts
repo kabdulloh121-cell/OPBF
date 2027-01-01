@@ -1558,6 +1558,10 @@ bot.callbackQuery(/^iq:view:([\w-]+)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   await info.view(ctx, ctx.match[1]);
 });
+bot.callbackQuery(/^iq:(full|hide):([\w-]+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await info.reveal(ctx, ctx.match[2], ctx.match[1] === "full");
+});
 bot.callbackQuery(/^iq:(del|keep|delok):([\w-]+)$/, async (ctx) => {
   await ctx.answerCallbackQuery();
   await info.remove(ctx, ctx.match[1], ctx.match[2]);

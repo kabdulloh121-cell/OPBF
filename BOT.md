@@ -53,8 +53,11 @@ Bo'lib to'lash har telefon uchun ixtiyoriy va boshida o'chiq. Yoqish: «Tezkor»
 
 - Superadmin «❓ Ma'lumotnoma»ni bosadi, ikkita tugma chiqadi: «🔗 Havola» (har bosilganda yangi havola) va «👥 Mijozlar» (javob berganlar ro'yxati).
 - Havola bitta mijoz uchun: to'lov turini birinchi tanlagan odamniki bo'ladi, boshqalarga ochilmaydi. Javobsiz havola 30 kundan keyin o'chadi.
-- Mijoz avval «Naqd» yoki «Muddatli to'lov»ni tanlaydi. Naqd: ism, raqam, tuman, telefon, puli. Muddatli: ism, raqam, tuman, telefon, boshlang'ich to'lov, necha oy (oylar Admin → Sozlamalar'dagi bo'lib to'lash shartlaridan, kiritilmagan bo'lsa 3, 6, 12), pasport seriyasi va raqami.
-- Pasport faqat adminlarga ko'rinadi, bot logida yashiriladi. «🗑 O'chirish» mijozni bazadan va adminlar chatidagi nusxalardan o'chiradi, lekin tungi zaxira nusxalarda u 14 kungacha qoladi.
+- Mijoz avval «Naqd» yoki «Muddatli to'lov»ni tanlaydi. Naqd: ism, raqam, tuman, telefon, puli. Muddatli: birinchi savol MIB qarzi («Bor» bo'lsa, muddatli to'lov berilmaydi, faqat naqd taklif qilinadi), keyin ism-familiya, raqam, tuman, telefon, boshlang'ich to'lov, necha oy (Admin → Sozlamalar'dagi bo'lib to'lash shartlaridan, kiritilmagan bo'lsa 3, 6, 12), pasport, tug'ilgan sana, karta raqami va unga ulangan telefon.
+- Kartaning amal qilish muddati, CVV va SMS kod hech qachon so'ralmaydi.
+- Pasport, tug'ilgan sana, karta va unga ulangan raqam bazada shifrlangan (`bot/secret-box.ts`). Kalit serverdagi `.info-key` faylida, bot uni o'zi yaratadi; u bazaga, zaxiraga va GitHub'ga tushmaydi. Fayl yo'qolsa, eski javoblardagi shu ma'lumotlarni o'qib bo'lmaydi: server ko'chirilsa, uni ham olib o'ting.
+- Adminga bu ma'lumotlar yashirilgan holda boradi, «👁 Pasport va kartani ko'rish» ochadi, «🙈 Yashirish» yopadi. Mijozning o'zi yozgan xabar chatdan o'chiriladi. Bot logida pasport va karta raqami yashiriladi.
+- «🗑 O'chirish» mijozni bazadan va adminlar chatidagi nusxalardan o'chiradi.
 - To'xtatsa yoki boshqa ish boshlasa, havolani yana bosib shu joyidan davom etadi. Javoblar hamma superadminga boradi.
 - «Anketalar»dan farqi: anketani mijoz o'zi boshlaydi. Kod: `bot/info-requests.ts` (savollar `QUESTIONS` va `STEPS`da), jadval: `InfoRequest`.
 
