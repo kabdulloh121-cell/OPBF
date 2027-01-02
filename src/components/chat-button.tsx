@@ -1,6 +1,7 @@
 "use client";
 
 import { inTelegram } from "./tg-init";
+import { trackInterest } from "./track-interest";
 
 const plane = (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -9,13 +10,14 @@ const plane = (
 );
 
 // Telegram ichida sotuvchi bilan chatni ichki ochadi (Mini App yopilmaydi); brauzerda oddiy havola.
-export function ChatButton({ href, label = "Sotuvchiga yozish" }: { href: string; label?: string }) {
+export function ChatButton({ href, slug, label = "Sotuvchiga yozish" }: { href: string; slug: string; label?: string }) {
   return (
     <a
       href={href}
       target="_blank"
       rel="noreferrer"
       onClick={(e) => {
+        trackInterest("buy", slug);
         const tg = window.Telegram?.WebApp;
         if (tg && inTelegram()) {
           e.preventDefault();

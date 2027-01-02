@@ -7,6 +7,7 @@ import { MoreProducts } from "./more-products";
 import { ProductCard } from "./product-card";
 import { ScrollRow } from "./scroll-row";
 import { SearchBox } from "./search-box";
+import { TrackInterest } from "./track-interest";
 
 export type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -88,6 +89,9 @@ async function Results({ basePath, searchParams }: { basePath: string; searchPar
           <Link href={href({ q: undefined })} replace className="font-semibold text-ink underline">Tozalash</Link>
         </p>
       )}
+
+      {/* Sotuvdagilar doim oldinda: birinchisi sotilgan bo'lsa, qidirilgani sotuvda yo'q */}
+      {filters.q && !(products[0]?.stock > 0) && <TrackInterest kind="miss" value={filters.q} />}
 
       {products.length === 0 ? (
         <div className="pop mt-8 rounded-3xl bg-porcelain p-8 text-center">

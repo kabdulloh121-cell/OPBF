@@ -1,3 +1,11 @@
+## 2027-01-02 — «Xaridorlar qiziqishi»: admin statistikasida ko'rilgan va topilmagan telefonlar
+- **Nima:** Mini App → Admin → Statistika: 7 va 30 kunda qaysi model necha kishi tomonidan ko'rilgan, necha kishi olmoqchi bo'lgan, nima qidirilib topilmagan.
+- **Qanday:** `src/lib/interest.ts`, `Interest` jadvali. Sayt `POST /api/interest` orqali, bot «Olaman» bosilganda yozadi. Faqat Telegram imzolagan
+  odam sanaladi, adminlar sanalmaydi. Ism va Telegram ID saqlanmaydi (kod bilan almashtiriladi), 90 kundan eskisi o'chadi.
+- **Joylash:** MIGRATSIYA BOR (bitta yangi jadval) + `prisma generate` + sayt build + ikkala jarayonni restart.
+- **Diqqat:** bot tokeni almashsa, odamlar kodi ham almashadi: o'sha davrda bitta odam ikki marta sanalishi mumkin.
+- **Cheklov:** botdagi «Admin bilan bog'lanish» oddiy havola, uning bosilishini Telegram bildirmaydi; shuning uchun «Olaman»ning o'zi «olmoqchi» deb olinadi.
+
 ## 2027-01-02 — eski kanal postlariga premium emoji qo'yish skripti
 - **Nima:** premium emoji faqat yangi yuborilgan yoki tahrirlangan xabarga qo'yiladi, eski kanal postlariga o'zi tegmaydi.
   `scripts/backfill-premium-emoji.ts` har bir postni hozirgi holati bilan qayta "edit" qiladi. Do'kon botlarida xuddi shu ish:

@@ -10,6 +10,7 @@ import { Gallery } from "@/components/gallery";
 import { Price } from "@/components/price";
 import { ProductCard } from "@/components/product-card";
 import { ChatButton } from "@/components/chat-button";
+import { TrackInterest } from "@/components/track-interest";
 import { InstallmentCalculator } from "@/components/installment-calculator";
 
 type Params = Promise<{ slug: string }>;
@@ -62,6 +63,7 @@ async function ProductDetails({ params }: { params: Params }) {
 
   return (
     <>
+      <TrackInterest kind="view" value={product.slug} />
       {/* Keng ekranda: chapda rasm, o'ngda narx, tugma va ma'lumotlar */}
       <div className="md:grid md:grid-cols-2 md:items-start md:gap-8">
         <Gallery images={product.images} name={product.name} />
@@ -83,7 +85,7 @@ async function ProductDetails({ params }: { params: Params }) {
 
           <div className="mt-4">
             {chat ? (
-              <ChatButton href={chat} />
+              <ChatButton href={chat} slug={product.slug} />
             ) : (
               <p className="rounded-xl bg-porcelain p-4 text-sm text-ink-soft">Aloqa manzili hali kiritilmagan.</p>
             )}
