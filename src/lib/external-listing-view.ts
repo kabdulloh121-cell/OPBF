@@ -62,5 +62,5 @@ export function pendingListingButtons(l: ListingPrice & { id: string }) {
     finalPrice(l)
       ? { text: "✅ Tasdiqlash", callback_data: `ext:approve:${l.id}` }
       : { text: "✏️ Narx kiritib tasdiqlash", callback_data: `ext:approve:${l.id}` };
-  return [[approve], [{ text: "❌ Rad etish", callback_data: `ext:reject:${l.id}` }]];
+  return [[approve], [{ text: "🖼 Rasmni almashtirish", callback_data: `ext:img:${l.id}` }], [{ text: "❌ Rad etish", callback_data: `ext:reject:${l.id}` }]];
 }

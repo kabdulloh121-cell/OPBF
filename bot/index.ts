@@ -158,6 +158,7 @@ type PromptBody =
   | { kind: "postLine"; line: PostLine }
   | { kind: "channel" }
   | Exclude<PriceTarget, { kind: "draft" }>
+  | { kind: "externalImage"; listingId: string; photos: string[] } // photos: to'planayotgan file_id'lar (albom)
   | { kind: "productDescription"; productId: string }
   | { kind: "priceCurrency"; target: PriceTarget; value: number } // "350" yozildi: so'mmi yoki dollarmi?
   | { kind: "usdRate"; pending?: { target: PriceTarget; money: Money } } // pending: narx dollarda yozildi, lekin kurs hali yo'q edi
@@ -168,6 +169,8 @@ type PromptBody =
 type Prompt = PromptBody & { at: number };
 const prompts = new Map<number, Prompt>();
 const PROMPT_TTL_MS = 5 * 60 * 1000; // javob kutish 5 daqiqadan keyin o'z-o'zidan bekor bo'ladi
+// "externalImage" rasm(lar)ini albom sifatida yig'ish uchun debounce (draftdagi d.photoTimer bilan bir xil g'oya)
+const extImageTimers = new Map<number, NodeJS.Timeout>();
 
 function setPrompt(uid: number, p: PromptBody) {
   prompts.set(uid, { ...p, at: Date.now() });
@@ -612,6 +615,46 @@ async function finishApproval(ctx: MyContext, listing: ExternalListing, money: M
     [`✅ <b>${escapeHtml(product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi, narxi: ${priceText(product)}.`, escapeTags(channelNote)].join("\n"),
     { parse_mode: "HTML" },
   );
+}
+
+// Navbatdagi e'londa admin yuborgan yangi rasm(lar) eskisi(lar)ni almashtiradi — narxga tegmaydi.
+// `current`: prompt hali bekor qilinmaganini tasdiqlash uchun (bekor qilingan/muddati o'tgan bo'lsa, hech narsa qilmaydi).
+async function finishExternalImageEdit(uid: number, listingId: string, photos: string[]) {
+  const current = getPrompt(uid);
+  prompts.delete(uid);
+  if (!(current?.kind === "externalImage" && current.listingId === listingId) || !photos.length) return;
+
+  const listing = await db.externalListing.findUnique({ where: { id: listingId } });
+  if (!listing || listing.status !== "pending") {
+    return void bot.api.sendMessage(uid, "Bu e'lon allaqachon ko'rib chiqilgan yoki topilmadi.");
+  }
+
+  const newImageIds: string[] = [];
+  try {
+    for (const fileId of photos) {
+      const { data, mimeType } = await downloadPhoto(fileId);
+      const img = await db.image.create({ data: { mimeType, data } });
+      newImageIds.push(img.id);
+    }
+  } catch (e) {
+    if (newImageIds.length) await db.image.deleteMany({ where: { id: { in: newImageIds } } }).catch(() => {});
+    return void bot.api.sendMessage(uid, `⚠️ Rasmni yuklab bo'lmadi: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  const claim = await db.externalListing.updateMany({ where: { id: listingId, status: "pending" }, data: { imageIds: newImageIds } });
+  if (claim.count === 0) {
+    await db.image.deleteMany({ where: { id: { in: newImageIds } } });
+    return void bot.api.sendMessage(uid, "Bu e'lon allaqachon ko'rib chiqilgan.");
+  }
+  await db.image.deleteMany({ where: { id: { in: listing.imageIds } } });
+
+  const updated = { ...listing, imageIds: newImageIds };
+  const cover = await db.image.findUnique({ where: { id: newImageIds[0] } });
+  if (cover) await bot.api.sendPhoto(uid, new InputFile(cover.data, "photo.jpg"));
+  await bot.api.sendMessage(uid, `✅ Rasm almashtirildi (${newImageIds.length} ta).\n\n${pendingListingText(updated)}`, {
+    parse_mode: "HTML",
+    reply_markup: new InlineKeyboard(pendingListingButtons(updated)),
+  });
 }
 
 // ---------- Do'konlar o'zgartirgan narxlar va sotilgan telefonlar ----------
@@ -1482,7 +1525,9 @@ bot.use(async (ctx, next) => {
   // Rasm ham yangi ish boshlanganini bildiradi: keyin yozilgan telefon nomi username deb olinmasin
   // Bekor qilish so'rovni o'zi o'chiradi (nima bekor bo'lganini bilishi kerak)
   const cancel = !!text && /^\/(bekor|cancel)\b/.test(text);
-  if (ctx.message?.photo || (text && !cancel && (text.startsWith("/") || MENU_LABELS.has(text)))) prompts.delete(ctx.from!.id);
+  // "externalImage" aynan rasm kutadi — shu holatda rasm kelgani bilan o'zini o'chirib qo'ymasin
+  const photoExpected = ctx.message?.photo && getPrompt(ctx.from!.id)?.kind === "externalImage";
+  if ((ctx.message?.photo && !photoExpected) || (text && !cancel && (text.startsWith("/") || MENU_LABELS.has(text)))) prompts.delete(ctx.from!.id);
   await next();
 });
 
@@ -1713,6 +1758,21 @@ bot.on("message:photo", async (ctx) => {
   const fileId = ctx.message.photo.at(-1)?.file_id;
   if (!fileId) return;
 
+  const prompt = getPrompt(uid);
+  if (prompt?.kind === "externalImage") {
+    if (prompt.photos.length < MAX_PHOTOS) prompt.photos.push(fileId);
+    if (extImageTimers.has(uid)) clearTimeout(extImageTimers.get(uid));
+    const { listingId, photos } = prompt;
+    extImageTimers.set(
+      uid,
+      setTimeout(() => {
+        extImageTimers.delete(uid);
+        finishExternalImageEdit(uid, listingId, photos).catch((e) => console.error("Tashqi e'lon rasmini almashtirishda xato:", e));
+      }, 1200),
+    );
+    return;
+  }
+
   let d = drafts.get(uid);
   if (!d) {
     d = newDraft();
@@ -1882,6 +1942,7 @@ bot.on("message:text", async (ctx) => {
     return updateProduct(ctx, p.id, { description: text });
   }
   if (prompt?.kind === "priceChange") return takePrice(ctx, { kind: prompt.kind, changeId: prompt.changeId, tag: prompt.tag }, text);
+  if (prompt?.kind === "externalImage") return ctx.reply("🖼 Rasm yuboring (matn emas). Bekor qilish uchun pastdagi tugmani bosing.", { reply_markup: cancelPrompt() });
   if (prompt && "listingId" in prompt) {
     const listing = await db.externalListing.findUnique({ where: { id: prompt.listingId } });
     if (!listing || listing.status !== "pending") {
@@ -2060,6 +2121,21 @@ bot.callbackQuery(/^ext:(approve|reject):(.+)$/, async (ctx) => {
   }
   await ctx.answerCallbackQuery({ text: "Joylanmoqda…" });
   await finishApproval(ctx, listing, money);
+});
+
+// Tasdiqlashdan oldin rasm(lar)ni almashtirish: do'kon yuborgan rasm(lar) o'rniga admin o'zi yuboradi.
+bot.callbackQuery(/^ext:img:(.+)$/, async (ctx) => {
+  if (!isStaff(ctx.actor)) return ctx.answerCallbackQuery({ text: "Ruxsat yo'q" });
+  const id = ctx.match[1];
+  const listing = await db.externalListing.findUnique({ where: { id } });
+  if (!listing) return ctx.answerCallbackQuery({ text: "Topilmadi" });
+  if (listing.status !== "pending") return ctx.answerCallbackQuery({ text: "Allaqachon ko'rib chiqilgan" });
+  await ctx.answerCallbackQuery();
+  setPrompt(ctx.from.id, { kind: "externalImage", listingId: id, photos: [] });
+  await ctx.reply(`🖼 <b>${escapeHtml(listing.name)}</b> uchun yangi rasm(lar)ni yuboring (albom ham bo'ladi) — eskisi(lar) almashtiriladi.`, {
+    parse_mode: "HTML",
+    reply_markup: cancelPrompt(),
+  });
 });
 
 // Do'kon o'zgartirgan narx: bittasini tasdiqlash, boshqa narx yozish, rad etish
