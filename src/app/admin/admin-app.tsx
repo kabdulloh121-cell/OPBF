@@ -5,6 +5,7 @@ import { formatPrice } from "@/lib/format";
 import { formatMoney, moneyChoices, ownMoney, parseMoney, parseRate, priceText, usdToSom, type Money } from "@/lib/money";
 import { clearDiscount, deletePhone, loadAdmin, setPrice, setRate, setChannel, setHidden, setSold, setContact, setInstallment, setInstallments, type AdminData, type ShopFilter } from "./actions";
 import { InstallmentEditor } from "./installment-editor";
+import { Interest } from "./interest";
 import { TopModels } from "./top-models";
 
 type Tab = "stats" | "phones" | "settings";
@@ -76,6 +77,7 @@ export function AdminApp() {
             <Stat label="Sotilgan" value={data.stats.sold} />
             <Stat label="Yashirin" value={data.stats.hidden} />
           </div>
+          <Interest interest={data.interest} />
           <TopModels sales={data.sales} />
         </section>
       )}

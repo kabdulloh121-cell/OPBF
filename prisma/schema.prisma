@@ -279,3 +279,14 @@ model InfoRequest {
   @@index([telegramId, status])
   @@index([status, answeredAt])
 }
+
+// Xaridorlar qiziqishi (src/lib/interest.ts). Bir odam bir kunda bitta narsaga bir marta yoziladi; ismi va Telegram ID'si saqlanmaydi
+model Interest {
+  day     DateTime @db.Date // Toshkent kuni
+  kind    String // view (telefonni ko'rdi) | buy (olmoqchi bo'ldi) | miss (qidirdi, sotuvda yo'q)
+  key     String // bir xil model yoki bir xil qidiruvning turlicha yozilishi uchun bitta kalit
+  visitor String // odamning qaytarib bo'lmaydigan kodi
+  label   String // ro'yxatda ko'rinadigan yozuv
+
+  @@id([day, kind, key, visitor])
+}

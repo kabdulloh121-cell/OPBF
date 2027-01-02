@@ -106,6 +106,7 @@ before(async () => {
 beforeEach(async () => {
   await db.product.deleteMany();
   await db.sale.deleteMany();
+  await db.interest.deleteMany();
   await db.image.deleteMany();
   await db.externalListing.deleteMany();
   await db.externalPriceBatch.deleteMany();
@@ -1106,5 +1107,10 @@ test("kanaldagi «Olaman» botda telefonni ochadi: admin bilan bog'lanish tugmas
   await db.product.update({ where: { id: "poco" }, data: { stock: 1, active: false } });
   await say(BUYER, tg.text(BUYER, "/start p_poco"), /sotilgan yoki sotuvdan olingan/);
   await say(BUYER, tg.text(BUYER, "/start p_yoq"), /sotilgan yoki sotuvdan olingan/);
+
+  // Statistika: necha marta bossa ham bitta odam, admin sanalmaydi
+  await say(ADMIN, tg.text(ADMIN, "/start p_poco"), /sotilgan yoki sotuvdan olingan/);
+  const seen = await db.interest.findMany({ orderBy: { kind: "asc" } });
+  assert.deepEqual(seen.map((i) => [i.kind, i.label]), [["buy", "Poco X6"], ["view", "Poco X6"]]);
   await say(BUYER, tg.text(BUYER, "/start"), /Salom! Bu/);
 });

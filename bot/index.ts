@@ -19,6 +19,7 @@ import { getInstallmentTerms } from "../src/lib/installments";
 import { formatMoney, moneyChoices, ownMoney, parseMoney, parseRate, priceText, usdToSom, type Money } from "../src/lib/money";
 import { changePrice, NO_DISCOUNT } from "../src/lib/pricing";
 import { getUsdRate, priceColumns, setUsdRate } from "../src/lib/usd";
+import { recordInterest } from "../src/lib/interest";
 import { searchProductIds } from "../src/lib/search";
 import { recordSale, getSaleReport, type ReportKind, type SaleReport } from "../src/lib/sales";
 import type { ListingDetails, Platform } from "../src/lib/listing-details";
@@ -1428,6 +1429,9 @@ const goneText = "😔 Kechirasiz, bu telefon sotilgan yoki sotuvdan olingan.";
 
 async function showPhoneToBuyer(ctx: MyContext, id: string) {
   const p = await db.product.findUnique({ where: { id }, include: { seller: true } });
+  // «Olaman»ni bosgan odam telefonni ko'rgan va olmoqchi. Statistika yozilmasa ham xaridorga javob boradi
+  if (p?.active && !isStaff(ctx.actor))
+    await recordInterest(db, ctx.from!.id, p, ["view", "buy"]).catch((e) => console.error("Qiziqish yozilmadi:", e));
   if (!p || !forSale(p)) {
     const kb = new InlineKeyboard();
     if (miniAppHttps) kb.webApp("🛍 Boshqa telefonlarni ko'rish", miniAppHttps);

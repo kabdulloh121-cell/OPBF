@@ -10,6 +10,7 @@ import { deleteChannelPosts, markChannelPost } from "@/lib/channel";
 import { shopName } from "@/lib/external-shops";
 import { MAX_RATE, MIN_RATE, validMoney, type Money } from "@/lib/money";
 import { changePrice, NO_DISCOUNT } from "@/lib/pricing";
+import { getInterestStats, type InterestStats } from "@/lib/interest";
 import { searchProductIds } from "@/lib/search";
 import { imageIdFromUrl } from "@/lib/text";
 import { getUsdRate, setUsdRate } from "@/lib/usd";
@@ -20,6 +21,7 @@ import { getSalesStats, recordSale, type SalesStats } from "@/lib/sales";
 export type AdminData = {
   stats: { active: number; sold: number; hidden: number };
   sales: SalesStats;
+  interest: InterestStats;
   channel: string | null; // ulangan kanal nomi
   channelOn: boolean;
   contact: string;
@@ -50,7 +52,7 @@ export type ShopFilter = number | "own" | null;
 export async function loadAdmin(initData: string, q: string, shop: ShopFilter = null): Promise<AdminData | null> {
   if (!verifyAdmin(initData)) return null;
   const ids = await searchProductIds(db, q);
-  const [counts, phones, posting, channel, contact, installments, sales, usdRate] = await Promise.all([
+  const [counts, phones, posting, channel, contact, installments, sales, usdRate, interest] = await Promise.all([
     db.product.findMany({ select: { stock: true, active: true, externalShopId: true } }),
     db.product.findMany({
       where: {
@@ -69,6 +71,7 @@ export async function loadAdmin(initData: string, q: string, shop: ShopFilter = 
     getInstallmentTerms(db),
     getSalesStats(db),
     getUsdRate(db),
+    getInterestStats(db),
   ]);
   const shopCounts = new Map<number, number>();
   for (const { externalShopId: id } of counts) if (id !== null) shopCounts.set(id, (shopCounts.get(id) ?? 0) + 1);
@@ -79,6 +82,7 @@ export async function loadAdmin(initData: string, q: string, shop: ShopFilter = 
       hidden: counts.filter((p) => !p.active).length,
     },
     sales,
+    interest,
     channel: channel && channelName(channel),
     channelOn: posting?.value !== "off",
     contact: contact ?? "",
