@@ -8,6 +8,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { readBirth } from "../bot/info-requests";
+import { seal } from "../bot/secret-box";
 import { hidePersonal } from "../bot/safe-log";
 import { FakeTelegram } from "./fake-telegram";
 
@@ -130,7 +131,7 @@ test("muddatli to'lov: MIB, pasport va karta; adminga yashirin boradi, bazada sh
   assert.match(buttons(await text("5.3.1995", /10\/11\. Kartangiz shu raqamlardan/)), /Ha.*Yo'q/);
   await text("8600", /10\/11\. Kartangiz shu raqamlardan/); // matn emas, faqat tugma
   const last = await press(`info:a:${id}:card:Ha`, /11\/11\. Shu kartaga/);
-  assert.equal(tg.calls.slice(at).filter((c) => c.method === "deleteMessage").length, 4); // pasport va tug'ilgan sana (noto'g'risi ham) o'chadi, karta matn emas
+  assert.equal(tg.calls.slice(at).filter((c) => c.method === "deleteMessage").length, 5); // pasport, tug'ilgan sana (noto'g'risi ham) va so'ralmasa ham yozilgan karta raqami o'chadi
   assert.match(buttons(last), /\+998901112233/);
   at = tg.calls.length;
   tg.push(tg.press(BUYER, `info:a:${id}:cardPhone:☎ +998901112233`));
@@ -157,6 +158,13 @@ test("muddatli to'lov: MIB, pasport va karta; adminga yashirin boradi, bazada sh
   await startBot(); // kalit faylda: qayta yonsa ham ochiladi
   assert.match(await edited(`iq:full:${id}`), /AB1234567\n🎂 Tug'ilgan sana: 05\.03\.1995\n💳 Karta: Ha\n📲 Kartaga ulangan raqam: \+998901112233$/);
   assert.match(await edited(`iq:hide:${id}`), /Karta: Ha/);
+  // Ilgari karta raqami to'liq so'ralgan edi: eski javob shifr bo'lib emas, yashirilgan holda ko'rinadi
+  const now = (await saved(id)).answers as Record<string, string>;
+  process.env.INFO_KEY_FILE = KEY_FILE;
+  await db.infoRequest.update({ where: { id }, data: { answers: { ...now, card: seal("8600 1111 2222 3456", `${id}:card`) } } });
+  assert.match(await edited(`iq:full:${id}`), /Karta: 8600 1111 2222 3456/);
+  assert.match(await edited(`iq:hide:${id}`), /Karta: •••• 3456/);
+  await db.infoRequest.update({ where: { id }, data: { answers: now } });
   await alert(BUYER, `iq:full:${id}`, /Ruxsat yo'q/);
   assert.match(buttons(await say(ADMIN, tg.press(ADMIN, "iq:list"), /Mijozlar: 1 ta/)), new RegExp(`Muddatli.*iq:view:${id}`));
   await say(ADMIN, tg.press(ADMIN, `iq:view:${id}`), /Karta: Ha/);

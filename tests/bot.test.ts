@@ -662,6 +662,59 @@ test("tasdiqlashda baza xato bersa, e'lon navbatda qoladi va qayta urinish ishla
   assert.deepEqual([after.status, after.productId], ["approved", (await db.product.findFirstOrThrow()).id]);
 });
 
+const listingImages = async (id: string) => imageNames((await db.externalListing.findUniqueOrThrow({ where: { id } })).imageIds);
+
+test("navbatdagi e'lon rasmi almashtiriladi: eskisi o'chadi, tasdiqlansa yangisi chiqadi", async () => {
+  const listing = await sendNew();
+  await startBot();
+  await pressAndWait(`ext:img:${listing.id}`, /yangi rasm/);
+  const at = tg.calls.length;
+  tg.push(tg.photo(ADMIN, "yangi1"), tg.photo(ADMIN, "yangi2"));
+  await tg.waitFor(ADMIN, /Rasm almashtirildi \(2 ta\)/, at);
+  assert.deepEqual(await listingImages(listing.id), ["yangi1", "yangi2"]);
+  assert.equal(await db.image.count(), 2);
+  await pressAndWait(`ext:approve:${listing.id}`, /Mini App'ga qo'shildi/);
+  assert.deepEqual(await imageNames((await db.product.findFirstOrThrow()).images), ["yangi1", "yangi2"]);
+});
+
+test("rasm kutilayotganda bekor qilinsa yoki boshqa e'lon ochilsa, rasm boshqasiga o'tib ketmaydi", async () => {
+  const a = await sendNew();
+  const b = await sendNew({ externalPhoneId: 9 });
+  const old = [await listingImages(a.id), await listingImages(b.id)];
+  await startBot();
+  await pressAndWait(`ext:img:${a.id}`, /yangi rasm/);
+  let at = tg.calls.length;
+  tg.push(tg.photo(ADMIN, "a-rasm"), tg.press(ADMIN, `ext:img:${b.id}`));
+  await tg.waitFor(ADMIN, /Rasm almashtirilmadi/, at);
+  assert.deepEqual([await listingImages(a.id), await listingImages(b.id)], old);
+  // Ikkinchi e'lonning so'rovi ochiq qolgan
+  at = tg.calls.length;
+  tg.push(tg.photo(ADMIN, "b-rasm"));
+  await tg.waitFor(ADMIN, /Rasm almashtirildi/, at);
+  assert.deepEqual(await listingImages(b.id), ["b-rasm"]);
+
+  await pressAndWait(`ext:img:${a.id}`, /yangi rasm/);
+  at = tg.calls.length;
+  tg.push(tg.photo(ADMIN, "kech"), tg.press(ADMIN, "pr:cancel"));
+  await tg.waitFor(ADMIN, /Rasm almashtirilmadi/, at);
+  assert.deepEqual(await listingImages(a.id), old[0]);
+});
+
+test("rasm yuklanayotganda e'lon tasdiqlansa, telefonning rasmi yo'qolmaydi", async () => {
+  const listing = await sendNew();
+  const old = await listingImages(listing.id);
+  await startBot();
+  await pressAndWait(`ext:img:${listing.id}`, /yangi rasm/);
+  tg.fileDelayMs = 1500;
+  const at = tg.calls.length;
+  tg.push(tg.photo(ADMIN, "kech"));
+  await tg.waitCount("getFile", 1, at);
+  tg.push(tg.press(ADMIN2, `ext:approve:${listing.id}`));
+  await tg.waitFor(ADMIN, /allaqachon ko'rib chiqilgan/, at);
+  assert.deepEqual(await imageNames((await db.product.findFirstOrThrow()).images), old);
+  assert.equal(await db.image.count(), old.length);
+});
+
 test("kanalga joylanayotganda telefon sotilsa, kanalda ham «SOTILDI» bo'ladi", async () => {
   const listing = await sendNew();
   await startBot();
@@ -1032,8 +1085,8 @@ test("yangilangandan keyin kanaldagi sotuvdagi e'lonlar bir marta yangi ko'rinis
   await addPhone("poco");
   let at = await startBot();
   await tg.waitCount("editMessageCaption", 1, at);
-  assert.match(tg.captions.get(77)!, /^🤖 <b>Poco X6<\/b>/);
   for (let i = 0; i < 100 && !(await db.setting.count({ where: { key: "postStyleInChannel" } })); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.match(tg.captions.get(77)!, /^🤖 <b>Poco X6<\/b>/);
   await stopBot("SIGKILL");
   at = await startBot();
   await new Promise((r) => setTimeout(r, 400));

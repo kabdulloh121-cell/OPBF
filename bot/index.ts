@@ -158,7 +158,7 @@ type PromptBody =
   | { kind: "postLine"; line: PostLine }
   | { kind: "channel" }
   | Exclude<PriceTarget, { kind: "draft" }>
-  | { kind: "externalImage"; listingId: string; photos: string[] } // photos: to'planayotgan file_id'lar (albom)
+  | { kind: "externalImage"; listingId: string; photos: string[]; timer?: NodeJS.Timeout } // photos: to'planayotgan file_id'lar (albom)
   | { kind: "productDescription"; productId: string }
   | { kind: "priceCurrency"; target: PriceTarget; value: number } // "350" yozildi: so'mmi yoki dollarmi?
   | { kind: "usdRate"; pending?: { target: PriceTarget; money: Money } } // pending: narx dollarda yozildi, lekin kurs hali yo'q edi
@@ -169,8 +169,7 @@ type PromptBody =
 type Prompt = PromptBody & { at: number };
 const prompts = new Map<number, Prompt>();
 const PROMPT_TTL_MS = 5 * 60 * 1000; // javob kutish 5 daqiqadan keyin o'z-o'zidan bekor bo'ladi
-// "externalImage" rasm(lar)ini albom sifatida yig'ish uchun debounce (draftdagi d.photoTimer bilan bir xil g'oya)
-const extImageTimers = new Map<number, NodeJS.Timeout>();
+type ExternalImagePrompt = Extract<Prompt, { kind: "externalImage" }>;
 
 function setPrompt(uid: number, p: PromptBody) {
   prompts.set(uid, { ...p, at: Date.now() });
@@ -517,14 +516,15 @@ async function approveListing(ctx: MyContext, listing: ExternalListing, money: M
   return retryTakenSlug(() =>
     db.$transaction(async (tx) => {
       await lockExternalPhone(tx, listing);
-      const now = await tx.externalListing.findUnique({ where: { id: listing.id }, select: { price: true, currency: true, status: true } });
+      const now = await tx.externalListing.findUnique({ where: { id: listing.id }, select: { price: true, currency: true, status: true, imageIds: true } });
+      const imageIds = now?.imageIds ?? []; // admin tugmani bosguncha rasm almashgan bo'lishi mumkin
       if (now?.status === "pending" && (now.price !== listing.price || now.currency !== listing.currency)) return "priceChanged" as const;
       const review = { reviewedBy: BigInt(ctx.from!.id), reviewedAt: new Date() };
       const claim = await tx.externalListing.updateMany({ where: { id: listing.id, status: "pending" }, data: { status: "approved", ...review } });
       if (claim.count === 0) return "reviewed" as const;
       if (await tx.product.findFirst({ where: onSale(listing), select: { id: true } })) {
         await tx.externalListing.update({ where: { id: listing.id }, data: { status: "cancelled" } });
-        await tx.image.deleteMany({ where: { id: { in: listing.imageIds } } });
+        await tx.image.deleteMany({ where: { id: { in: imageIds } } });
         return "onSale" as const;
       }
       const seller = await externalSeller(tx, listing.shopId, listing.shopName);
@@ -547,7 +547,7 @@ async function approveListing(ctx: MyContext, listing: ExternalListing, money: M
           processor: listing.processor,
           installment: listing.installment,
           stock: 1,
-          images: listing.imageIds.map((id) => `/api/images/${id}`),
+          images: imageIds.map((id) => `/api/images/${id}`),
           externalShopId: listing.shopId,
           externalPhoneId: listing.externalPhoneId,
         },
@@ -609,7 +609,7 @@ async function finishApproval(ctx: MyContext, listing: ExternalListing, money: M
     return ctx.reply(`ℹ️ <b>${escapeHtml(listing.name)}</b> allaqachon sotuvda, takror e'lon yopildi.`, { parse_mode: "HTML" });
   }
   await refreshApp();
-  const channelNote = await announceExternal(product, listing.imageIds);
+  const channelNote = await announceExternal(product, product.images.map(imageIdFromUrl).filter((i) => i !== null));
   await updateNotifiedAdmins(listing.notifiedMessages, pendingListingText(listing, "approved", ctx.from!.first_name));
   return ctx.reply(
     [`✅ <b>${escapeHtml(product.name)}</b> (${escapeHtml(listing.shopName)}) Mini App'ga qo'shildi, narxi: ${priceText(product)}.`, escapeTags(channelNote)].join("\n"),
@@ -617,17 +617,12 @@ async function finishApproval(ctx: MyContext, listing: ExternalListing, money: M
   );
 }
 
-// Navbatdagi e'londa admin yuborgan yangi rasm(lar) eskisi(lar)ni almashtiradi — narxga tegmaydi.
-// `current`: prompt hali bekor qilinmaganini tasdiqlash uchun (bekor qilingan/muddati o'tgan bo'lsa, hech narsa qilmaydi).
-async function finishExternalImageEdit(uid: number, listingId: string, photos: string[]) {
-  const current = getPrompt(uid);
+// Navbatdagi e'londa admin yuborgan yangi rasm(lar) eskisi(lar)ni almashtiradi, narxga tegmaydi
+async function finishExternalImageEdit(uid: number, prompt: ExternalImagePrompt) {
+  // Bekor qilingan yoki boshqa ish boshlangan bo'lsa, rasm almashmaydi va yangi so'rovga tegilmaydi
+  if (prompts.get(uid) !== prompt) return void (await bot.api.sendMessage(uid, "Rasm almashtirilmadi. Kerak bo'lsa, tugmani qayta bosib yuboring."));
   prompts.delete(uid);
-  if (!(current?.kind === "externalImage" && current.listingId === listingId) || !photos.length) return;
-
-  const listing = await db.externalListing.findUnique({ where: { id: listingId } });
-  if (!listing || listing.status !== "pending") {
-    return void bot.api.sendMessage(uid, "Bu e'lon allaqachon ko'rib chiqilgan yoki topilmadi.");
-  }
+  const { listingId, photos } = prompt;
 
   const newImageIds: string[] = [];
   try {
@@ -641,14 +636,26 @@ async function finishExternalImageEdit(uid: number, listingId: string, photos: s
     return void bot.api.sendMessage(uid, `⚠️ Rasmni yuklab bo'lmadi: ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  const claim = await db.externalListing.updateMany({ where: { id: listingId, status: "pending" }, data: { imageIds: newImageIds } });
-  if (claim.count === 0) {
-    await db.image.deleteMany({ where: { id: { in: newImageIds } } });
-    return void bot.api.sendMessage(uid, "Bu e'lon allaqachon ko'rib chiqilgan.");
+  // Tasdiqlash bilan bir vaqtga to'g'ri kelsa, navbat bilan bajariladi; eski rasmlar faqat almashgandan keyin o'chadi
+  const updated = await db
+    .$transaction(async (tx) => {
+      const listing = await tx.externalListing.findUnique({ where: { id: listingId } });
+      if (!listing) return null;
+      await lockExternalPhone(tx, listing);
+      const now = await tx.externalListing.findUnique({ where: { id: listingId } });
+      if (now?.status !== "pending") return null;
+      await tx.image.deleteMany({ where: { id: { in: now.imageIds } } });
+      return tx.externalListing.update({ where: { id: listingId }, data: { imageIds: newImageIds } });
+    })
+    .catch((e) => {
+      console.error("Do'kon e'loni rasmini almashtirishda xato:", e);
+      return undefined;
+    });
+  if (!updated) {
+    await db.image.deleteMany({ where: { id: { in: newImageIds } } }).catch(() => {});
+    return void (await bot.api.sendMessage(uid, updated === null ? "Bu e'lon allaqachon ko'rib chiqilgan yoki topilmadi." : "⚠️ Rasm almashtirilmadi: bazada xato. Qayta urinib ko'ring."));
   }
-  await db.image.deleteMany({ where: { id: { in: listing.imageIds } } });
 
-  const updated = { ...listing, imageIds: newImageIds };
   const cover = await db.image.findUnique({ where: { id: newImageIds[0] } });
   if (cover) await bot.api.sendPhoto(uid, new InputFile(cover.data, "photo.jpg"));
   await bot.api.sendMessage(uid, `✅ Rasm almashtirildi (${newImageIds.length} ta).\n\n${pendingListingText(updated)}`, {
@@ -1761,14 +1768,11 @@ bot.on("message:photo", async (ctx) => {
   const prompt = getPrompt(uid);
   if (prompt?.kind === "externalImage") {
     if (prompt.photos.length < MAX_PHOTOS) prompt.photos.push(fileId);
-    if (extImageTimers.has(uid)) clearTimeout(extImageTimers.get(uid));
-    const { listingId, photos } = prompt;
-    extImageTimers.set(
-      uid,
-      setTimeout(() => {
-        extImageTimers.delete(uid);
-        finishExternalImageEdit(uid, listingId, photos).catch((e) => console.error("Tashqi e'lon rasmini almashtirishda xato:", e));
-      }, 1200),
+    // Albom rasmlari alohida xabar bo'lib keladi: oxirgisidan keyin bittada almashtiriladi
+    clearTimeout(prompt.timer);
+    prompt.timer = setTimeout(
+      () => finishExternalImageEdit(uid, prompt).catch((e) => console.error("Do'kon e'loni rasmini almashtirishda xato:", e)),
+      1200,
     );
     return;
   }

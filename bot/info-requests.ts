@@ -7,7 +7,7 @@ import { escapeHtml } from "../src/lib/channel-post";
 import { getInstallmentTerms } from "../src/lib/installments";
 import { BUDGETS, DISTRICTS } from "./customer-forms";
 import { readPhone } from "./read-phone";
-import { seal, unseal } from "./secret-box";
+import { isSealed, seal, unseal } from "./secret-box";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KEEP_DAYS = 30; // javobsiz havola shuncha kundan keyin o'chadi
@@ -84,8 +84,10 @@ function resultText(r: InfoRequest, full: boolean) {
   const a = answersOf(r);
   const keys: Key[] = r.payment === "cash" && a.mib ? [...STEPS.cash, "mib"] : stepsOf(r);
   const lines = keys.map((k) => {
-    const plain = SECRET.has(k) ? unseal(a[k] ?? "", `${r.id}:${k}`) : (a[k] ?? "");
-    const value = plain === null ? "o'qib bo'lmadi" : escapeHtml(SECRET.has(k) && !full ? masked(k, plain) : plain);
+    // Ilgari karta raqami to'liq so'ralgan: eski javoblarda u ham shifrlangan
+    const secret = SECRET.has(k) || isSealed(a[k] ?? "");
+    const plain = secret ? unseal(a[k] ?? "", `${r.id}:${k}`) : (a[k] ?? "");
+    const value = plain === null ? "o'qib bo'lmadi" : escapeHtml(secret && !full ? masked(k, plain) : plain);
     if (k !== "name" && k !== "fullName") return `${QUESTIONS[k].label} ${value}`;
     return `👤 <a href="tg://user?id=${r.telegramId}">${value}</a>${r.username ? `, @${escapeHtml(r.username)}` : ""}`;
   });
@@ -315,8 +317,8 @@ export class InfoRequests {
     if (text?.startsWith("/")) return this.ask(ctx, r, key); // boshqa buyruq javob deb olinmasin
     const read = { passport: readPassport, birth: readBirth }[key as string];
     const value = key === "phone" || key === "cardPhone" ? readPhone(ctx) : read && text ? read(text) : undefined;
-    // Pasport chatda ham qolmasin; noto'g'ri yozilgani ham
-    const erased = SECRET.has(key) && (await ctx.deleteMessage().then(() => true, () => false));
+    // Pasport chatda ham qolmasin; noto'g'ri yozilgani va so'ralmasa ham yozilgan karta raqami ham
+    const erased = (SECRET.has(key) || key === "card") && (await ctx.deleteMessage().then(() => true, () => false));
     if (value === null) return void (await ctx.reply(RETRY[key]!));
     if (value !== undefined) {
       const note = erased ? "✅ Qabul qilindi. Xavfsizlik uchun xabaringizni chatdan o'chirdim." : SECRET.has(key) ? "✅ Qabul qilindi. Shu xabaringizni chatdan o'chirib qo'ying." : "✅ Raqam qabul qilindi.";
