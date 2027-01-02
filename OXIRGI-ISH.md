@@ -1,3 +1,15 @@
+## 2027-01-02 — eski kanal postlariga premium emoji qo'yish skripti
+- **Nima:** premium emoji faqat yangi yuborilgan yoki tahrirlangan xabarga qo'yiladi, eski kanal postlariga o'zi tegmaydi.
+  `scripts/backfill-premium-emoji.ts` har bir postni hozirgi holati bilan qayta "edit" qiladi. Do'kon botlarida xuddi shu ish:
+  dokon-botlar, `umumiy/scripts/backfill-premium-emoji.js`.
+- **Birinchi ishga tushirish (serverda):** asosiy botda 32 postdan 31 tasi yangilandi, 1 tasi o'zgarishsiz, xato yo'q. 13 do'konda
+  36 tasi yangilandi, 12 tasi xato: o'chirilgan post yoki uzilgan kanal, emojiga aloqasi yo'q.
+- **Natija:** kanallarda premium emoji hali ko'rinmaydi (`premiumEmojiRights` da `"channel": false`), shaxsiy chatda ishlayapti.
+  Kanal uchun botga Fragment username kerak.
+- **Fragment username olingach:** skriptlarni IKKI MARTA ishga tushiring. `"channel": false` bunga xalaqit bermaydi: matn har safar
+  sinab ko'riladi, o'tsa `true` bo'ladi, ikkinchi safar tugma belgilari ham almashadi.
+- **Diqqat:** skriptlar foydalanuvchi so'rovi bilan saqlab qo'yildi, o'chirmang.
+
 ## 2027-01-01 — «Emojilar»: premium emojilar asosiy bot va 13 do'kon botida
 - **Nima:** «⚙️ Boshqaruv» → «✨ Emojilar» yoki `/emojilar`. Emojilar bittalab chiqadi (`bot/emoji-list.ts`), admin premium emoji yoki ID yuboradi. Bitta ID hamma botga.
 - **Qanday:** `bot/premium-emoji.ts` xabarni Telegram'ga yuborish paytida almashtiradi. Do'kon botlari ro'yxatni `POST /api/external/emojis` dan oladi. `Setting` jadvalida turadi, migratsiya yo'q.

@@ -207,3 +207,42 @@ test("Huquq bo'lmasa: tugmalar eskicha qoladi, admin ogohlantiriladi, xabarlar b
   await tg.waitCount("answerCallbackQuery", 2);
   assert.equal(tg.calls.some((c) => c.body.chat_id === BUYER), false);
 });
+
+test("Eski kanal postlari: huquq «yo'q» deb yozilgan bo'lsa ham skript qayta sinaydi, ikkinchi safar tugma ham almashadi", { timeout: 60_000 }, async () => {
+  await db.product.deleteMany();
+  await db.member.deleteMany();
+  const seller = await db.member.create({ data: { telegramId: BigInt(ADMIN), name: "Sotuvchi" } });
+  await db.product.create({ data: { slug: "eski", name: "iPhone 13", brand: "Apple", price: 5_000_000, condition: "USED", stock: 1, sellerId: seller.telegramId, telegramMessageIds: [77] } });
+  await db.setting.createMany({
+    data: [
+      { key: "premiumEmojis", value: JSON.stringify({ "🛒": ID, "💰": ID2 }) },
+      { key: "premiumEmojiRights", value: JSON.stringify({ main: { private: true, channel: false }, 3: { private: true } }) },
+    ],
+  });
+  const run = async () => {
+    const at = tg.calls.length;
+    const child = spawn(process.execPath, ["--import", "tsx", "scripts/backfill-premium-emoji.ts"], {
+      env: { ...process.env, DATABASE_URL, TELEGRAM_BOT_TOKEN: "1:SINOV", TELEGRAM_CHANNEL_ID: "-100500", TELEGRAM_API_ROOT: root },
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    const [code] = await once(child, "exit");
+    assert.equal(code, 0, out);
+    assert.match(out, /1 yangilandi, 0 o'zgarishsiz, 0 xato/);
+    return tg.calls.slice(at).find((c) => c.method === "editMessageCaption")!;
+  };
+  const rights = async () => JSON.parse((await db.setting.findUniqueOrThrow({ where: { key: "premiumEmojiRights" } })).value);
+
+  tg.premium = "dropped"; // Fragment username hali yo'q
+  await run();
+  assert.equal((await rights()).main.channel, false);
+
+  tg.premium = "ok"; // username olindi
+  const first = await run();
+  assert.equal(first.body.message_id, 77);
+  assert.match(String(first.body.caption), new RegExp(`<tg-emoji emoji-id="${ID2}">💰</tg-emoji>`));
+  assert.match(markup(first), /🛒 Olaman/);
+  assert.deepEqual(await rights(), { main: { private: true, channel: true }, 3: { private: true } });
+  assert.match(markup(await run()), new RegExp(`"text":"Olaman".*"icon_custom_emoji_id":"${ID}"`));
+});
