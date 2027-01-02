@@ -1,3 +1,9 @@
+## 2027-01-02 — sotilgan telefon Mini App va kanalda «sotuvda» bo'lib qolmaydi
+- **Nima:** (1) Mini App keshini yangilash (`refreshApp`) endi xato bo'lsa o'zi qayta urinadi: 15 soniya, 30, 1 daqiqa... 5 daqiqagacha, yangilanguncha. Bot ishga tushganda ham bir marta yangilaydi. (2) Kanal e'lonini tahrirlab bo'lmasa (botda ham, admin panelda ham), telefon navbatga tushadi (`src/lib/channel-resync.ts`, `Setting` jadvalidagi `channelResync` kaliti, migratsiya yo'q), bot uni har daqiqada hozirgi holati bilan qayta yangilaydi, bir soatdan keyin ham bo'lmasa adminlarga aytadi.
+- **Nega:** avval ikkalasi ham bir marta urinilardi. Sayt qayta ishga tushayotganda yoki Telegram vaqtincha javob bermaganda sotilgan telefon Mini App'da 1 soatgacha, kanalda esa doim «sotuvda» ko'rinib qolardi, bot esa adminga «Saytda «Sotilgan» bo'ldi» deyaverardi.
+- **Joylash:** migratsiya yo'q. Bot restart + sayt build va restart (admin paneldagi o'zgarish sayt kodida).
+- **Qanday tekshirildi:** `tsc` va `eslint` toza; `npm test` (vaqtinchalik PostgreSQL, soxta Telegram) 119 dan 118 tasi o'tdi, yangi test: «Sotildi» kanalga yetmasa, keyin «SOTILDI» bo'ladi. Yiqilgan bittasi («yetkazib berish: hamma e'londa chiqadi...») o'zgarishsiz main'da ham shunday yiqiladi, alohida ishga tushirilsa o'tadi. Haqiqiy Telegram'da sinalmagan.
+
 ## 2027-01-02 — serverda yozilgan kod git'ga olindi: karta raqami so'ralmaydi, do'kon e'loni rasmini almashtirish
 - **Nima:** serverdagi saqlanmagan 4 ta fayl alohida commit qilindi, keyin xatolari tuzatildi. «Ma'lumotnoma» karta raqami o'rniga faqat Ha/Yo'q so'raydi;
   tasdiq kutayotgan do'kon e'lonida «🖼 Rasmni almashtirish» tugmasi bor.

@@ -38,6 +38,7 @@ import { lockExternalPhone, onSale, unclearPrice } from "../src/lib/external-lis
 import { approveBatch, closeSoldPrices, reviewPrice, type PriceReview } from "../src/lib/external-prices";
 import { EXTERNAL_SHOPS, shopName } from "../src/lib/external-shops";
 import { buildNewBotPrompt } from "../src/lib/new-bot-prompt";
+import { channelResyncQueue, finishChannelResync, queueChannelResync } from "../src/lib/channel-resync";
 
 // ---------- Sozlamalar (.env) ----------
 
@@ -697,7 +698,7 @@ async function closePrices() {
 }
 
 async function shopSold(products: SoldProduct[]) {
-  await refreshApp();
+  const refreshed = await refreshApp();
   let channel: keyof typeof CHANNEL_NOTES = "none";
   for (const p of products) {
     const r = await updateChannelPost(p, true);
@@ -705,8 +706,11 @@ async function shopSold(products: SoldProduct[]) {
   }
   await closePrices();
   const p = products[0];
-  const where = { ok: "Saytda «Sotilgan», kanalda «SOTILDI» bo'ldi.", failed: "Saytda «Sotilgan» bo'ldi. ⚠️ Kanal e'lonini tahrirlab bo'lmadi.", none: "Saytda «Sotilgan» bo'ldi." };
-  notices.tell(`🤝 <b>${escapeHtml(p.seller.name || shopName(p.externalShopId ?? 0))}</b> sotdi: <b>${escapeHtml(p.name)}</b> (saytdagi narxi ${priceText(p)}).\n${where[channel]}`);
+  const where = { ok: "Saytda «Sotilgan», kanalda «SOTILDI» bo'ldi.", failed: "Saytda «Sotilgan» bo'ldi. ⚠️ Kanal e'lonini hozir tahrirlab bo'lmadi, o'zim qayta urinib ko'raman.", none: "Saytda «Sotilgan» bo'ldi." };
+  const late = appNote(refreshed);
+  notices.tell(
+    `🤝 <b>${escapeHtml(p.seller.name || shopName(p.externalShopId ?? 0))}</b> sotdi: <b>${escapeHtml(p.name)}</b> (saytdagi narxi ${priceText(p)}).\n${where[channel]}${late ? `\n${late}` : ""}`,
+  );
 }
 
 async function shopRemoved(products: Product[], shop: string) {
@@ -779,9 +783,17 @@ async function showBotsMenu(ctx: MyContext, edit = false) {
   }
 }
 
-// Mini App keshini yangilash (aks holda yangi telefon 1 soatgacha kechikib chiqadi)
+// Mini App keshini yangilash (aks holda yangi telefon 1 soatgacha kechikib chiqadi, sotilgani esa «sotuvda» bo'lib turadi).
+// Sayt shu payt javob bermasa (masalan, qayta ishga tushayotgan bo'lsa), o'zi qayta uriniladi: 15 soniya, 30, 1 daqiqa...
+// 5 daqiqagacha, muvaffaqiyatli bo'lguncha
+const APP_RETRY_FIRST_MS = 15_000;
+const APP_RETRY_MAX_MS = 5 * 60_000;
+let appRetry: NodeJS.Timeout | undefined;
+let appRetryMs = APP_RETRY_FIRST_MS;
+
 async function refreshApp() {
   if (!SITE_INTERNAL_URL || !REVALIDATE_SECRET) return false;
+  let ok = false;
   try {
     const res = await fetch(`${SITE_INTERNAL_URL}/api/revalidate`, {
       method: "POST",
@@ -789,12 +801,32 @@ async function refreshApp() {
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) console.error(`Mini App keshini yangilab bo'lmadi: ${res.status}`);
-    return res.ok;
+    ok = res.ok;
   } catch (e) {
     console.error("Mini App keshini yangilab bo'lmadi:", e instanceof Error ? e.message : e);
-    return false;
   }
+  if (ok) {
+    clearTimeout(appRetry);
+    appRetry = undefined;
+    appRetryMs = APP_RETRY_FIRST_MS;
+  } else if (!appRetry) {
+    appRetry = setTimeout(() => {
+      appRetry = undefined;
+      appRetryMs = Math.min(appRetryMs * 2, APP_RETRY_MAX_MS);
+      void refreshApp();
+    }, appRetryMs);
+    appRetry.unref();
+  }
+  return ok;
 }
+
+// refreshApp() natijasi bo'yicha adminga qo'shimcha izoh ("" — hammasi joyida)
+const appNote = (refreshed: boolean) =>
+  refreshed
+    ? ""
+    : !SITE_INTERNAL_URL || !REVALIDATE_SECRET
+      ? "ℹ️ Mini App'da bir oz kechikib ko'rinishi mumkin (REVALIDATE_SECRET sozlanmagan)."
+      : "ℹ️ Mini App hozir javob bermadi, bir necha daqiqada o'zim yangilayman.";
 
 type ProductWithSeller = Product & { seller: Member };
 
@@ -806,7 +838,8 @@ async function sendChannelPost(channel: Channel, p: ProductWithSeller, photo: st
   return bot.api.sendPhoto(channel.id, photo, { ...(await postFor(p, false)), parse_mode: "HTML" });
 }
 
-async function updateChannelPost(p: ProductWithSeller, sold: boolean) {
+// "gone": kanaldagi xabar o'chirilgan, tahrirlaydigan narsa yo'q. "retry": vaqtincha xato (internet, Telegram cheklovi va h.k.)
+async function editChannelPost(p: ProductWithSeller, sold: boolean) {
   const first = p.telegramMessageIds[0];
   const channel = first ? await getChannel(db) : null;
   if (!first || !channel) return "none" as const;
@@ -815,16 +848,67 @@ async function updateChannelPost(p: ProductWithSeller, sold: boolean) {
     return "ok" as const;
   } catch (e) {
     if (e instanceof GrammyError && /not modified/i.test(e.description)) return "ok" as const;
+    if (e instanceof GrammyError && /message to edit not found|MESSAGE_ID_INVALID/i.test(e.description)) return "gone" as const;
     console.error("Kanal e'lonini tahrirlab bo'lmadi:", e instanceof Error ? e.message : e);
+    return "retry" as const;
+  }
+}
+
+// Tahrirlab bo'lmasa, telefon navbatga qo'yiladi va bot uni har daqiqada qayta yangilab ko'radi (resyncChannelPosts):
+// aks holda sotilgan telefon kanalda «sotuvda» bo'lib qolib ketadi
+async function updateChannelPost(p: ProductWithSeller, sold: boolean) {
+  const startedAt = Date.now();
+  const r = await editChannelPost(p, sold);
+  if (r === "ok" || r === "gone") {
+    // Navbatda turgan bo'lsa, endi kerak emas: keyingi daqiqada ortiqcha tahrirlanmasin
+    if ((await channelResyncQueue(db))[p.id]) await finishChannelResync(db, [p.id], [], startedAt).catch(() => {});
+  } else if (r === "retry") {
+    await queueChannelResync(db, p.id).catch((e) => console.error("Kanal navbatiga yozib bo'lmadi:", e instanceof Error ? e.message : e));
     return "failed" as const;
   }
+  return r === "ok" ? ("ok" as const) : ("none" as const);
 }
 
 const CHANNEL_NOTES = {
   ok: "✅ Mini App'da va kanalda yangilandi.",
-  failed: "✅ Mini App'da yangilandi. ⚠️ Kanal e'lonini tahrirlab bo'lmadi.",
+  failed: "✅ Mini App'da yangilandi. ⚠️ Kanal e'lonini hozir tahrirlab bo'lmadi, o'zim qayta urinib ko'raman.",
   none: "✅ Mini App'da yangilandi.",
 };
+
+const RESYNC_BATCH = 10;
+
+// Navbatdagi kanal e'lonlarini telefonning hozirgi holati bo'yicha qayta yangilaydi (har daqiqada, checkShopWork)
+let resyncing = false;
+async function resyncChannelPosts() {
+  if (resyncing) return;
+  resyncing = true;
+  try {
+    const startedAt = Date.now();
+    const ids = Object.keys(await channelResyncQueue(db)).slice(0, RESYNC_BATCH);
+    const done: string[] = [];
+    const failed: string[] = [];
+    for (const [i, id] of ids.entries()) {
+      if (i) await sleep(CHANNEL_EDIT_GAP_MS);
+      const p = await db.product.findUnique({ where: { id }, include: { seller: true } });
+      const r = p ? await editChannelPost(p, p.stock === 0) : "gone";
+      (r === "retry" ? failed : done).push(id);
+    }
+    const gaveUp = await finishChannelResync(db, done, failed, startedAt);
+    if (ids.length) console.log(`Kanal e'lonlari qayta yangilandi: ${done.length} ta tayyor, ${failed.length} ta yana kutyapti`);
+    for (const id of gaveUp) {
+      const p = await db.product.findUnique({ where: { id } });
+      if (!p) continue;
+      notices.tell(
+        `⚠️ <b>${escapeHtml(p.name)}</b>: kanaldagi e'lonni bir soat davomida yangilab bo'lmadi. ` +
+          `Kanalda u hali ${p.stock > 0 ? "eski ko'rinishda" : "«sotuvda» bo'lib"} turgan bo'lishi mumkin, qo'lda tekshiring.`,
+      );
+    }
+  } catch (e) {
+    console.error("Kanal e'lonlarini qayta yangilab bo'lmadi:", e instanceof Error ? e.message : e);
+  } finally {
+    resyncing = false;
+  }
+}
 
 // Joylangan telefonni o'zgartirib, Mini App va kanal e'lonini yangilaydi
 async function updateProduct(ctx: MyContext, id: string, data: { money: Money } | { description: string }) {
@@ -982,7 +1066,7 @@ async function publish(ctx: MyContext, d: Draft) {
   const lines = [
     `✅ <b>${escapeHtml(product.name)}</b> Mini App'ga qo'shildi.`,
     link ? `📲 ${escapeHtml(link)}` : null,
-    refreshed ? null : "ℹ️ Mini App'da bir oz kechikib ko'rinishi mumkin (REVALIDATE_SECRET sozlanmagan).",
+    appNote(refreshed) || null,
     escapeTags(channelNote),
   ].filter(Boolean);
   const kb = new InlineKeyboard();
@@ -2066,17 +2150,16 @@ bot.callbackQuery(/^(sold|back):(.+)$/, async (ctx) => {
     return updated;
   });
   await ctx.answerCallbackQuery({ text: sold ? "Sotildi deb belgilandi" : "Yana sotuvda" });
-  await refreshApp();
+  const refreshed = await refreshApp();
   const channel = await updateChannelPost(p, sold);
   const note =
     channel === "ok"
       ? sold
         ? "✅ Mini App'da «Sotilgan», kanalda «SOTILDI» deb belgilandi."
         : "✅ Mini App'da va kanalda yana sotuvda."
-      : channel === "failed"
-        ? "✅ Mini App'da yangilandi. ⚠️ Kanal e'lonini tahrirlab bo'lmadi."
-        : "✅ Mini App'da yangilandi.";
-  await editCard(ctx, p, note);
+      : CHANNEL_NOTES[channel];
+  const late = appNote(refreshed);
+  await editCard(ctx, p, late ? `${note}\n${late}` : note);
   if (sold) await closePrices();
 });
 
@@ -2361,6 +2444,8 @@ async function main() {
   const shops = startShopServer(SHOP_API_PORT, { db, notices, emojis, onSold: shopSold, onRemoved: shopRemoved });
   handleStop(runner, shops);
   console.log(`Bot ishga tushdi: @${botUsername}. Superadminlar: ${[...SUPERADMIN_IDS].join(", ")}`);
+  // Bot o'chiq turganda o'zgargan bo'lishi mumkin: Mini App keshini bir marta yangilab qo'yamiz
+  void refreshApp();
   void syncChannelRate();
   setInterval(() => void syncChannelRate(), RATE_CHECK_MS);
   void checkShopWork();
@@ -2376,6 +2461,7 @@ async function checkShopWork() {
   } catch (e) {
     console.error("[do'kon] kutayotgan so'rovlarni tekshirib bo'lmadi:", e instanceof Error ? e.message : e);
   }
+  await resyncChannelPosts();
 }
 
 function handleStop(runner: RunnerHandle, shops: ReturnType<typeof startShopServer>) {

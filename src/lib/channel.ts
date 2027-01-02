@@ -3,8 +3,10 @@ import { db } from "./db";
 import { getChannel } from "./channel-config";
 import { getFooter } from "./contact";
 import { buyLink, channelPost, miniAppLink, type AdFields } from "./channel-post";
+import { queueChannelResync } from "./channel-resync";
 
-// Admin paneldan sotildi/o'chirildi qilinganda kanal e'lonini yangilash (bot bilan bir xil ko'rinish). Xatolar yutiladi.
+// Admin paneldan sotildi/o'chirildi qilinganda kanal e'lonini yangilash (bot bilan bir xil ko'rinish). Xatolar yutiladi:
+// tahrirlab bo'lmasa, telefon navbatga qo'yiladi va bot uni o'zi qayta yangilaydi (src/lib/channel-resync.ts)
 
 const API_ROOT = (process.env.TELEGRAM_API_ROOT || "https://api.telegram.org").replace(/\/+$/, "");
 
@@ -47,12 +49,13 @@ export async function markChannelPost(p: PostProduct, sold: boolean) {
   if (!channel || !first) return;
   const bot = await getBotUsername();
   const appUrl = miniAppLink(bot, process.env.MINIAPP_SHORT_NAME?.trim() ?? "", `p_${p.slug}`);
-  await tg("editMessageCaption", {
+  const edited = await tg("editMessageCaption", {
     chat_id: channel.id,
     message_id: first,
     ...channelPost(p, { footer: await getFooter(db, p.seller.username), appUrl, buyUrl: buyLink(bot, p.id), sold }),
     parse_mode: "HTML",
   });
+  if (!edited) await queueChannelResync(db, p.id).catch(() => {});
 }
 
 export async function deleteChannelPosts(p: Pick<PostProduct, "telegramMessageIds">) {

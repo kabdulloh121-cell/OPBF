@@ -1105,6 +1105,29 @@ test("kanal postlarini yangilashda vaqtinchalik xato bo'lsa, o'sha post yana bir
   assert.match(tg.captions.get(77)!, /^🤖 <b>Poco X6<\/b>/);
 });
 
+test("«Sotildi» kanalga yetmasa, bot o'zi qayta urinadi va kanalda «SOTILDI» bo'ladi", async () => {
+  await addPhone("poco");
+  await startBot();
+  tg.dropMethods.add("editMessageCaption");
+  let at = tg.calls.length;
+  tg.push(tg.press(ADMIN, "sold:poco"));
+  await tg.waitFor(ADMIN, /o'zim qayta urinib ko'raman/, at);
+  const queued = await db.setting.findUnique({ where: { key: "channelResync" } });
+  assert.ok(queued && JSON.parse(queued.value).poco, "telefon navbatga tushishi kerak");
+  assert.doesNotMatch(tg.captions.get(77) ?? "", /SOTILDI/);
+  tg.dropMethods.delete("editMessageCaption");
+  // Bot har daqiqada tekshiradi; testda kutmaslik uchun qayta ishga tushirganda ham darhol tekshiradi
+  await stopBot("SIGTERM");
+  at = tg.calls.length;
+  await startBot();
+  await tg.waitCount("editMessageCaption", 1, at);
+  for (let i = 0; i < 200 && JSON.parse((await db.setting.findUnique({ where: { key: "channelResync" } }))?.value ?? "{}").poco; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.match(tg.captions.get(77)!, /SOTILDI/);
+  assert.deepEqual(JSON.parse((await db.setting.findUniqueOrThrow({ where: { key: "channelResync" } })).value), {});
+});
+
 test("yetkazib berish: hamma e'londa chiqadi, botda o'zgaradi va o'chadi, telefonning «Yo'q»i ustun", async () => {
   await addPhone("poco");
   await startBot();
