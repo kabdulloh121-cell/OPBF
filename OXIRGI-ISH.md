@@ -1,3 +1,10 @@
+## 2027-01-02 — serverda yozilgan kod git'ga olindi: karta raqami so'ralmaydi, do'kon e'loni rasmini almashtirish
+- **Nima:** serverdagi saqlanmagan 4 ta fayl alohida commit qilindi, keyin xatolari tuzatildi. «Ma'lumotnoma» karta raqami o'rniga faqat Ha/Yo'q so'raydi;
+  tasdiq kutayotgan do'kon e'lonida «🖼 Rasmni almashtirish» tugmasi bor.
+- **Tuzatildi:** eski javoblardagi karta raqami adminga shifr bo'lib chiqmaydi; so'ralmasa ham yozilgan karta raqami chatdan o'chadi; rasm
+  kutilayotganda boshqa e'lon ochilsa, so'rovlar aralashmaydi; rasm almashayotganda e'lon tasdiqlansa, telefon rasmsiz qolmaydi.
+- **Diqqat:** ilgari olingan to'liq karta raqamlari bazada shifrlangan holda turibdi. Do'kon e'lonni qayta yuborsa, admin qo'ygan rasm o'rniga do'konniki keladi.
+
 ## 2027-01-02 — «Xaridorlar qiziqishi»: admin statistikasida ko'rilgan va topilmagan telefonlar
 - **Nima:** Mini App → Admin → Statistika: 7 va 30 kunda qaysi model necha kishi tomonidan ko'rilgan, necha kishi olmoqchi bo'lgan, nima qidirilib topilmagan.
 - **Qanday:** `src/lib/interest.ts`, `Interest` jadvali. Sayt `POST /api/interest` orqali, bot «Olaman» bosilganda yozadi. Faqat Telegram imzolagan

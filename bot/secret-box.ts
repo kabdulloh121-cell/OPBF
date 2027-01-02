@@ -25,9 +25,11 @@ export function seal(text: string, place: string) {
   return PREFIX + Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64");
 }
 
+export const isSealed = (value: string) => value.startsWith(PREFIX);
+
 // Ochib bo'lmasa (kalit almashgan), null
 export function unseal(sealed: string, place: string) {
-  if (!sealed.startsWith(PREFIX)) return sealed;
+  if (!isSealed(sealed)) return sealed;
   try {
     const raw = Buffer.from(sealed.slice(PREFIX.length), "base64");
     const decipher = createDecipheriv("aes-256-gcm", getKey(), raw.subarray(0, 12)).setAAD(Buffer.from(place));

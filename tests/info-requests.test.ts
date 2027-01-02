@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
-import { readBirth, readCard } from "../bot/info-requests";
+import { readBirth } from "../bot/info-requests";
+import { seal } from "../bot/secret-box";
 import { hidePersonal } from "../bot/safe-log";
 import { FakeTelegram } from "./fake-telegram";
 
@@ -127,10 +128,10 @@ test("muddatli to'lov: MIB, pasport va karta; adminga yashirin boradi, bazada sh
   await text("AB 123", /Ikki harf va yetti raqam/);
   await text("ab 1234567", /9\/11\. Tug'ilgan/);
   await text("31.02.1995", /Kun, oy va yilni/);
-  await text("5.3.1995", /10\/11\. Karta raqamingiz[^]*SMS kodni so'ramaymiz/);
-  await text(`${CARD} 12/29`, /16 ta raqamni/);
-  const last = await text(CARD, /11\/11\. Shu kartaga/);
-  assert.equal(tg.calls.slice(at).filter((c) => c.method === "deleteMessage").length, 6); // noto'g'risi ham o'chadi
+  assert.match(buttons(await text("5.3.1995", /10\/11\. Kartangiz shu raqamlardan/)), /Ha.*Yo'q/);
+  await text("8600", /10\/11\. Kartangiz shu raqamlardan/); // matn emas, faqat tugma
+  const last = await press(`info:a:${id}:card:Ha`, /11\/11\. Shu kartaga/);
+  assert.equal(tg.calls.slice(at).filter((c) => c.method === "deleteMessage").length, 5); // pasport, tug'ilgan sana (noto'g'risi ham) va so'ralmasa ham yozilgan karta raqami o'chadi
   assert.match(buttons(last), /\+998901112233/);
   at = tg.calls.length;
   tg.push(tg.press(BUYER, `info:a:${id}:cardPhone:☎ +998901112233`));
@@ -139,7 +140,7 @@ test("muddatli to'lov: MIB, pasport va karta; adminga yashirin boradi, bazada sh
   await tg.waitFor(ADMIN2, /muddatli to'lov/, at);
   assert.match(
     String(c.body.text),
-    /MIBda qarzi: Yo'q\n👤 <a [^>]*>Ali &lt;b&gt;<\/a>, @user_2001\n☎ \+998901112233\n📍 Quva\n📱 iPhone 13 &amp; qora\n💰 Boshida: 2 mln\n📅 Muddat: 6 oy\n🪪 Pasport: •••• 567\n🎂 Tug'ilgan sana: ••\.••\.••••\n💳 Karta: •••• 3456\n📲 Kartaga ulangan raqam: •••• 2233$/,
+    /MIBda qarzi: Yo'q\n👤 <a [^>]*>Ali &lt;b&gt;<\/a>, @user_2001\n☎ \+998901112233\n📍 Quva\n📱 iPhone 13 &amp; qora\n💰 Boshida: 2 mln\n📅 Muddat: 6 oy\n🪪 Pasport: •••• 567\n🎂 Tug'ilgan sana: ••\.••\.••••\n💳 Karta: Ha\n📲 Kartaga ulangan raqam: •••• 2233$/,
   );
   assert.match(buttons(c), new RegExp(`iq:full:${id}.*user_2001.*iq:del`));
   // Bazada ochiq holda yo'q
@@ -155,11 +156,18 @@ test("muddatli to'lov: MIB, pasport va karta; adminga yashirin boradi, bazada sh
   };
   await stopBot();
   await startBot(); // kalit faylda: qayta yonsa ham ochiladi
-  assert.match(await edited(`iq:full:${id}`), /AB1234567\n🎂 Tug'ilgan sana: 05\.03\.1995\n💳 Karta: 8600 1111 2222 3456\n📲 Kartaga ulangan raqam: \+998901112233$/);
+  assert.match(await edited(`iq:full:${id}`), /AB1234567\n🎂 Tug'ilgan sana: 05\.03\.1995\n💳 Karta: Ha\n📲 Kartaga ulangan raqam: \+998901112233$/);
+  assert.match(await edited(`iq:hide:${id}`), /Karta: Ha/);
+  // Ilgari karta raqami to'liq so'ralgan edi: eski javob shifr bo'lib emas, yashirilgan holda ko'rinadi
+  const now = (await saved(id)).answers as Record<string, string>;
+  process.env.INFO_KEY_FILE = KEY_FILE;
+  await db.infoRequest.update({ where: { id }, data: { answers: { ...now, card: seal("8600 1111 2222 3456", `${id}:card`) } } });
+  assert.match(await edited(`iq:full:${id}`), /Karta: 8600 1111 2222 3456/);
   assert.match(await edited(`iq:hide:${id}`), /Karta: •••• 3456/);
+  await db.infoRequest.update({ where: { id }, data: { answers: now } });
   await alert(BUYER, `iq:full:${id}`, /Ruxsat yo'q/);
   assert.match(buttons(await say(ADMIN, tg.press(ADMIN, "iq:list"), /Mijozlar: 1 ta/)), new RegExp(`Muddatli.*iq:view:${id}`));
-  await say(ADMIN, tg.press(ADMIN, `iq:view:${id}`), /Karta: •••• 3456/);
+  await say(ADMIN, tg.press(ADMIN, `iq:view:${id}`), /Karta: Ha/);
   await until(async () => ((await saved(id)).messages as unknown[]).length === 3);
   await start(id, BUYER, /javob bergansiz/);
   await text("salom", /Salom! Bu telefonlar bozori/); // tugagach, bot odatdagidek ishlaydi
@@ -190,11 +198,9 @@ test("MIBda qarzi bor: muddatli to'lov berilmaydi, faqat naqd", async () => {
   assert.doesNotMatch(buttons(c), /iq:full/);
 });
 
-test("sana va karta tekshiruvi; pasport va karta logga tushmaydi", () => {
+test("sana tekshiruvi; pasport va karta logga tushmaydi", () => {
   assert.equal(readBirth("25/03/1995"), "25.03.1995");
   for (const bad of ["25.13.1995", "29.02.1995", "25.03.95", "25.03.2999", "salom"]) assert.equal(readBirth(bad), null);
-  assert.equal(readCard("9860-1111-2222-3456"), "9860 1111 2222 3456");
-  for (const bad of ["8600 1111 2222", "8600 1111 2222 3456 123", "salom"]) assert.equal(readCard(bad), null);
   assert.equal(hidePersonal(`Pasport: AB1234567, ab 7654321, ${CARD}, 8600111122223456 tugadi`), "Pasport: <PASPORT YASHIRILDI>, <PASPORT YASHIRILDI>, <KARTA YASHIRILDI>, <KARTA YASHIRILDI> tugadi");
 });
 

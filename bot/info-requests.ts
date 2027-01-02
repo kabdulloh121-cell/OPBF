@@ -7,7 +7,7 @@ import { escapeHtml } from "../src/lib/channel-post";
 import { getInstallmentTerms } from "../src/lib/installments";
 import { BUDGETS, DISTRICTS } from "./customer-forms";
 import { readPhone } from "./read-phone";
-import { seal, unseal } from "./secret-box";
+import { isSealed, seal, unseal } from "./secret-box";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KEEP_DAYS = 30; // javobsiz havola shuncha kundan keyin o'chadi
@@ -36,14 +36,14 @@ const QUESTIONS: Record<Key, { ask: string; label: string; max: number }> = {
   passport: { ask: `Pasport yoki ID karta seriyasi va raqami? Masalan: AB 1234567\n\n${SAFE} Rasm yubormang.`, label: "🪪 Pasport:", max: 20 },
   birth: { ask: "Tug'ilgan kun, oy, yilingiz? Masalan: 25.03.1995", label: "🎂 Tug'ilgan sana:", max: 20 },
   card: {
-    ask: `Karta raqamingiz? 16 ta raqamni yozing.\n\n${SAFE}\n⚠️ Kartaning amal qilish muddati, CVV kodi yoki SMS kodni so'ramaymiz. Ularni hech kimga aytmang!`,
+    ask: "Kartangiz shu raqamlardan biri bilan boshlanadimi?\n\n8600, 5614, 5440, 6262, 9860, 9700, 4073\n\nKarta raqamini yozmang, faqat tugmani bosing.",
     label: "💳 Karta:",
-    max: 40,
+    max: 10,
   },
   cardPhone: { ask: "Shu kartaga ulangan telefon raqami? Tugmani bosing yoki yozing.", label: "📲 Kartaga ulangan raqam:", max: 20 },
 };
 // Bazada shifrlanadi, adminga boshida yashirilgan ko'rinishda chiqadi, mijozning o'z xabari chatdan o'chiriladi
-const SECRET: ReadonlySet<Key> = new Set<Key>(["passport", "birth", "card", "cardPhone"]);
+const SECRET: ReadonlySet<Key> = new Set<Key>(["passport", "birth", "cardPhone"]);
 const STEPS: Record<Payment, Key[]> = {
   cash: ["name", "phone", "district", "wanted", "budget"],
   installment: ["mib", "fullName", "phone", "district", "wanted", "down", "months", "passport", "birth", "card", "cardPhone"],
@@ -65,16 +65,9 @@ export function readBirth(text: string) {
   return `${String(d).padStart(2, "0")}.${String(m).padStart(2, "0")}.${y}`;
 }
 
-// "8600123412341234" -> "8600 1234 1234 1234". 16 ta raqamdan boshqa narsa bo'lsa, null
-export function readCard(text: string) {
-  const digits = text.replace(/[\s-]/g, "");
-  return /^\d{16}$/.test(digits) ? digits.replace(/(\d{4})(?=\d)/g, "$1 ") : null;
-}
-
 const RETRY: Partial<Record<Key, string>> = {
   passport: "Tushunmadim. Ikki harf va yetti raqam yozing, masalan: AB 1234567",
   birth: "Tushunmadim. Kun, oy va yilni yozing, masalan: 25.03.1995",
-  card: "Tushunmadim. Faqat kartadagi 16 ta raqamni yozing, boshqa narsa kerak emas.",
   phone: "Raqamni tushunmadim. Masalan: +998 90 123 45 67",
   cardPhone: "Raqamni tushunmadim. Masalan: +998 90 123 45 67",
 };
@@ -91,8 +84,10 @@ function resultText(r: InfoRequest, full: boolean) {
   const a = answersOf(r);
   const keys: Key[] = r.payment === "cash" && a.mib ? [...STEPS.cash, "mib"] : stepsOf(r);
   const lines = keys.map((k) => {
-    const plain = SECRET.has(k) ? unseal(a[k] ?? "", `${r.id}:${k}`) : (a[k] ?? "");
-    const value = plain === null ? "o'qib bo'lmadi" : escapeHtml(SECRET.has(k) && !full ? masked(k, plain) : plain);
+    // Ilgari karta raqami to'liq so'ralgan: eski javoblarda u ham shifrlangan
+    const secret = SECRET.has(k) || isSealed(a[k] ?? "");
+    const plain = secret ? unseal(a[k] ?? "", `${r.id}:${k}`) : (a[k] ?? "");
+    const value = plain === null ? "o'qib bo'lmadi" : escapeHtml(secret && !full ? masked(k, plain) : plain);
     if (k !== "name" && k !== "fullName") return `${QUESTIONS[k].label} ${value}`;
     return `👤 <a href="tg://user?id=${r.telegramId}">${value}</a>${r.username ? `, @${escapeHtml(r.username)}` : ""}`;
   });
@@ -100,7 +95,7 @@ function resultText(r: InfoRequest, full: boolean) {
 }
 function adminButtons(r: InfoRequest, full: boolean) {
   const kb = new InlineKeyboard();
-  if (r.payment === "installment") kb.text(full ? "🙈 Yashirish" : "👁 Pasport va kartani ko'rish", `iq:${full ? "hide" : "full"}:${r.id}`).row();
+  if (r.payment === "installment") kb.text(full ? "🙈 Yashirish" : "👁 Pasportni ko'rish", `iq:${full ? "hide" : "full"}:${r.id}`).row();
   if (r.username) kb.url("✉️ Yozish", `https://t.me/${r.username}`);
   return kb.text("🗑 O'chirish", `iq:del:${r.id}`);
 }
@@ -294,6 +289,7 @@ export class InfoRequests {
     if (key === "budget") return BUDGETS;
     if (key === "down") return ["To'lovsiz"];
     if (key === "mib") return ["Yo'q", "Bor"];
+    if (key === "card") return ["Ha", "Yo'q"];
     if (key === "cardPhone") return [`☎ ${answersOf(r).phone}`]; // ko'pincha o'sha raqam: bir bosishda
     if (key !== "months") return [];
     const terms = await getInstallmentTerms(this.db);
@@ -319,10 +315,10 @@ export class InfoRequests {
     if (text && (text === CANCEL || /^\/(bekor|cancel)$/.test(text))) return this.stop(ctx);
     if (!key) return this.proceed(ctx, r);
     if (text?.startsWith("/")) return this.ask(ctx, r, key); // boshqa buyruq javob deb olinmasin
-    const read = { passport: readPassport, birth: readBirth, card: readCard }[key as string];
+    const read = { passport: readPassport, birth: readBirth }[key as string];
     const value = key === "phone" || key === "cardPhone" ? readPhone(ctx) : read && text ? read(text) : undefined;
-    // Pasport va karta chatda ham qolmasin; noto'g'ri yozilgani ham
-    const erased = SECRET.has(key) && (await ctx.deleteMessage().then(() => true, () => false));
+    // Pasport chatda ham qolmasin; noto'g'ri yozilgani va so'ralmasa ham yozilgan karta raqami ham
+    const erased = (SECRET.has(key) || key === "card") && (await ctx.deleteMessage().then(() => true, () => false));
     if (value === null) return void (await ctx.reply(RETRY[key]!));
     if (value !== undefined) {
       const note = erased ? "✅ Qabul qilindi. Xavfsizlik uchun xabaringizni chatdan o'chirdim." : SECRET.has(key) ? "✅ Qabul qilindi. Shu xabaringizni chatdan o'chirib qo'ying." : "✅ Raqam qabul qilindi.";
@@ -330,7 +326,7 @@ export class InfoRequests {
       return this.save(ctx, r, key, value);
     }
     if (!text) return this.ask(ctx, r, key);
-    if (key === "mib") return this.ask(ctx, r, key); // faqat tugma bilan
+    if (key === "mib" || key === "card") return this.ask(ctx, r, key); // faqat tugma bilan
     const { max } = QUESTIONS[key];
     if (text.length > max) return void (await ctx.reply(`Qisqaroq yozing: ko'pi bilan ${max} belgi.`));
     return this.save(ctx, r, key, text);
